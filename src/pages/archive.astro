@@ -39,7 +39,7 @@ const filters = [
         byYear.map((p) => (
           <div class="row" data-cat={p.category.map(slug).join(' ')}>
             <span class="yr">{p.year}</span>
-            <span>{p.url ? <a href={p.url}>{p.title}</a> : p.title}</span>
+            <span>{p.url ? <a href={p.url} data-project={p.title}>{p.title}</a> : p.title}</span>
             <span class="meta">{p.tags.slice(0, 3).join(', ')}</span>
           </div>
         ))
