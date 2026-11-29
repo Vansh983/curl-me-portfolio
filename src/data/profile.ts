@@ -3,8 +3,9 @@
 
 export const profile = {
   name: 'Vansh Sood',
-  ogImage: '/assets/og/vansh.jpg', // 1200 × 630; photo to be supplied
-  headshot: '/assets/og/vansh-square.jpg', // square; photo to be supplied
+  ogImage: '/assets/og/vansh.jpg',
+  ogImageAlt: 'Vansh Sood speaking at ShiftKey Labs.',
+  headshot: '/assets/og/vansh-square.jpg',
   role: 'Head of Engineering at Floqer. Two-time founder.',
   bio: 'Builder and entrepreneur in Toronto.',
   jobTitle: 'Head of Engineering',
@@ -34,7 +35,7 @@ export const profile = {
 } as const;
 
 export const site = {
-  url: 'https://vanshsood.com',
+  url: 'https://www.vanshsood.com',
   title: `${profile.name}`,
   description: `${profile.name}. ${profile.role}. ${profile.summary}`,
 } as const;

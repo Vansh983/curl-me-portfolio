@@ -2,7 +2,7 @@
 import type { APIRoute } from 'astro';
 import { profile, site } from '../data/profile';
 import { featured } from '../data/projects';
-import { ABOUT_INTRO_PARAGRAPHS, ABOUT_PARAGRAPHS, ABOUT_LINKS, ABOUT_ROWS, type AboutPart } from '../data/about';
+import { ABOUT_GREETING, ABOUT_INTRO_PARAGRAPHS, ABOUT_PARAGRAPHS, ABOUT_LINKS, ABOUT_ROWS, type AboutPart } from '../data/about';
 
 const plainText = (parts: readonly AboutPart[]) => parts.map(part =>
   part.tag ? ABOUT_ROWS[part.tag].label :
@@ -15,7 +15,7 @@ const plainText = (parts: readonly AboutPart[]) => parts.map(part =>
 export const GET: APIRoute = () => {
   const out = `# ${profile.name}
 
-${ABOUT_INTRO_PARAGRAPHS.map(parts => `> ${plainText(parts)}`).join('\n>\n')}
+> ${ABOUT_GREETING} ${ABOUT_INTRO_PARAGRAPHS.map(plainText).join('\n>\n> ')}
 
 ${ABOUT_PARAGRAPHS
   .filter(paragraph => ['first-code', 'webcube', 'dalhousie'].includes(paragraph.id))

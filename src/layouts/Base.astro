@@ -68,11 +68,11 @@ const path = Astro.url.pathname.replace(/\/$/, '');
     <meta property="og:image" content={ogImage} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content={profile.name} />
+    <meta property="og:image:alt" content={profile.ogImageAlt} />
     <meta property="og:image:type" content="image/jpeg" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content={ogImage} />
-    <meta name="twitter:image:alt" content={profile.name} />
+    <meta name="twitter:image:alt" content={profile.ogImageAlt} />
 
     <link rel="preload" as="font" type="font/woff2" href="/fonts/space-grotesk.woff2" crossorigin />
     <link rel="preload" as="font" type="font/woff2" href="/fonts/inter.woff2" crossorigin />
@@ -90,6 +90,7 @@ const path = Astro.url.pathname.replace(/\/$/, '');
     </script>
 
     <script type="application/ld+json" set:html={JSON.stringify(jsonld)} is:inline />
+    <script src="../scripts/analytics.ts"></script>
   </head>
 
   <body>
