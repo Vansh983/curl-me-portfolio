@@ -43,7 +43,7 @@ const years = [...new Set(archive.map((card) => card.year))].sort().reverse();
       {archive.map((card, index) => {
         const Card = card.url ? 'a' : 'article';
         return (
-          <Card class="card" data-year={card.year} data-categories={card.category.join('|')}
+          <Card class="card" data-year={card.year} data-categories={card.category.join('|')} data-project={card.url ? card.title : undefined}
             href={card.url ?? undefined} target={card.url ? '_blank' : undefined} rel={card.url ? 'noopener' : undefined}>
             <img src={`/assets/archive/${card.image}`} alt="" loading={index < 3 ? 'eager' : 'lazy'} />
             <div class="caption">
