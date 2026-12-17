@@ -23,8 +23,8 @@ interface RoamContext {
   exclusive: () => Array<[RoamDoor, RoamDoor]>;
   /** What is not solid: backdrops, the sky, water, what moves on its own. */
   skip: (o: Mesh) => boolean;
-  /** Whether a set is in yet: a door onto a room still coming does not open. */
-  landed: (set: number) => boolean;
+  buildTree: (geometry: BufferGeometry) => Promise<MeshBVH>;
+  breathe: () => Promise<void>;
   /** Keep input sources and their on-screen indicators in step with every release. */
   released?: () => void;
 }
@@ -36,10 +36,8 @@ export interface Roam {
   prompt: string;
   /** How far away what E would do is, metres; Infinity when nothing. A thing nearer than this wins the prompt (stage-run.ts). */
   near: number;
-  /** Builds each set's collision mesh, a set a frame. */
-  prepare(): Promise<void>;
-  /** A set has come in since prepare: its collision mesh is built now. */
-  landed(set: number): void;
+  /** Prepare every floor and wall before the first step. */
+  prepare(onRoom: () => void): Promise<void>;
   enter(q: number): void;
   exit(): number;
   /** A frame of walking: moves him by the keys held and gives the stage its frame (the scroll's, with his eye). */
@@ -65,7 +63,7 @@ interface Solid { bvh: MeshBVH; group: Group; inv: Matrix4 }
 
 export function createRoam(ctx: RoamContext): Roam {
   const { groups, dolly, span } = ctx, path: RoamPath = roamPath(dolly, span);
-  const colliders: Array<MeshBVH | null | undefined> = groups.map(() => undefined);
+  const colliders: Array<MeshBVH | null> = [];
   const pos = new Vector3(), vel = new Vector3(), held = new Set<string>();
   const release = () => { held.clear(); ctx.released?.(); };
   let yaw = 0, pitch = 0, run = 0, idx = 0, feet = NaN, under: number | null = null, heldBy = '', riding: { to: number; rate: number; from: Frame; blend: number } | null = null;
@@ -76,7 +74,7 @@ export function createRoam(ctx: RoamContext): Roam {
   type Door = (typeof doors)[number];
 
   // ---- what is solid: one mesh a set, in the set's own frame (a set that stands in two places takes its mesh along)
-  const collider = (i: number): MeshBVH | null => {
+  const collider = async (i: number): Promise<MeshBVH | null> => {
     const g = groups[i];
     g.updateMatrixWorld(true);
     const inv = new Matrix4().copy(g.matrixWorld).invert(), m = new Matrix4(), v = new Vector3(), parts: Array<{ o: Mesh; n: number }> = [];
@@ -95,11 +93,15 @@ export function createRoam(ctx: RoamContext): Roam {
     for (const { o, n } of parts) {
       const geo = o.geometry, p = geo.getAttribute('position'), ix = geo.index;
       m.multiplyMatrices(inv, o.matrixWorld);
-      for (let k = 0; k < n; k++) { v.fromBufferAttribute(p, ix ? ix.getX(k) : k).applyMatrix4(m); out[at++] = v.x; out[at++] = v.y; out[at++] = v.z; } // fromBufferAttribute: the loader's quantized positions come out in metres
+      for (let k = 0; k < n; k++) {
+        v.fromBufferAttribute(p, ix ? ix.getX(k) : k).applyMatrix4(m); out[at++] = v.x; out[at++] = v.y; out[at++] = v.z;
+        if (k % 1024 === 0) await ctx.breathe();
+      } // fromBufferAttribute: the loader's quantized positions come out in metres
+      await ctx.breathe();
     }
     const geo = new BufferGeometry();
     geo.setAttribute('position', new BufferAttribute(out, 3));
-    return new MeshBVH(geo);
+    return ctx.buildTree(geo);
   };
   /** The sets he can touch: the ones that are drawn (his own and what shows through its doors), as they stand this frame. */
   const every: Array<Solid | null> = groups.map(() => null);
@@ -188,18 +190,6 @@ export function createRoam(ctx: RoamContext): Roam {
     d.normal.set(Math.cos(d.base), 0, -Math.sin(d.base)).transformDirection(d.obj.parent!.matrixWorld);
   };
   for (const d of doors) measure(d);
-  /** The doors of a set that landed after the Walk began (doc 49): known now, as the scroll left them, before its collider is built without them. */
-  const adoptNew = (): void => {
-    for (const src of ctx.doors) {
-      if (doors.some((d) => d.src === src)) continue;
-      const d = adopt(src);
-      measure(d);
-      const k = Math.min(1, Math.max(0, (api.q - d.from) / (d.to - d.from))), s = d.shut ? Math.min(1, Math.max(0, (api.q - d.shut[0]) / (d.shut[1] - d.shut[0]))) : 0;
-      d.open = d.target = k > 0.5 && s < 0.5 ? 1 : 0;
-      swing(d);
-      doors.push(d);
-    }
-  };
   const leaf = (d: Door): void => { d.obj.updateMatrixWorld(true); d.a.set(0, 1, 0).applyMatrix4(d.obj.matrixWorld); d.b.copy(d.far).applyMatrix4(d.obj.matrixWorld); };
   const swing = (d: Door): void => { const e = d.open * d.open * (3 - 2 * d.open); d.obj.rotation.y = d.base + d.way * (Math.PI / 2) * e; d.src.open = e; };
   const close: Door[] = []; // the doors of his set and the ones next to it, their leaves placed: once a frame
@@ -228,7 +218,7 @@ export function createRoam(ctx: RoamContext): Roam {
     for (const d of close) {
       const mx = (d.a.x + d.b.x) / 2 - pos.x, mz = (d.a.z + d.b.z) / 2 - pos.z, dist = Math.hypot(mx, mz);
       if (d.oneWay && pastDoor(d) > 0) continue;
-      if (dist > bd || !sameFloor(d) || !(d.sides?.every((s) => ctx.landed(s)) ?? true)) continue; // a door onto a room not yet in is not his to open
+      if (dist > bd || !sameFloor(d)) continue;
       if (dist > 0.8 && (mx * fx + mz * fz) / dist < 0.2) continue;
       best = d; bd = dist;
     }
@@ -279,14 +269,12 @@ export function createRoam(ctx: RoamContext): Roam {
 
   const api: Roam = {
     active: false, q: 0, prompt: '', near: Infinity,
-    async prepare() {
+    async prepare(onRoom) {
       for (let i = 0; i < groups.length; i++) {
-        if (colliders[i] !== undefined) continue;
-        colliders[i] = collider(i);
-        await new Promise((r) => requestAnimationFrame(() => r(null)));
+        colliders[i] = await collider(i);
+        onRoom();
       }
     },
-    landed(i) { adoptNew(); if (colliders[i] !== undefined) colliders[i] = collider(i); },
     enter(q) {
       const i = Math.round(Math.max(0, Math.min(1, q)) * path.n), c = (i / path.n) * span, ride = ROAM.rides.find((r) => c > r.from && c < r.to);
       run = path.runs.findIndex((r) => i >= r.a && i <= r.b);

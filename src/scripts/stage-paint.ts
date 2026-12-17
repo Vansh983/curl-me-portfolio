@@ -19,7 +19,8 @@ export const canvas2d = (w: number, h: number): HTMLCanvasElement => {
 
 export const loadImage = (src: string): Promise<HTMLImageElement | null> => new Promise((res) => {
   const i = new Image();
-  i.onload = () => res(i);
+  i.decoding = 'async';
+  i.onload = () => { void i.decode().then(() => res(i), () => res(i)); };
   i.onerror = () => res(null);
   i.src = deliveryUrl(src);
 });
@@ -510,23 +511,12 @@ export const WINDOW_PAINT: Record<string, Paint> = {
         const office = kind < 0.1;
         for (let c = 0; c < cols; c++) {
           const u = rnd();
-          const left = (c + 0.2) * bw, top = (r + 0.2) * bh;
-          // Keep the seeded pattern of lit rooms. Even a dark bay reflects some sky.
-          if (u > floorLit) {
-            x.globalAlpha = 1;
-            x.fillStyle = c % 5 === 0 ? '#243149' : '#1B253A';
-            x.fillRect(left, top, bw * 0.6, bh * 0.52);
-            continue;
-          }
+          if (u > floorLit) continue;
           const warm = office ? rnd() < 0.25 : rnd() < 0.82;
           const l = 60 + rnd() * 28;
           x.fillStyle = warm ? `hsl(${34 + rnd() * 10} ${62 + rnd() * 22}% ${l}%)` : `hsl(${205 + rnd() * 20} 45% ${l + 4}%)`;
           x.globalAlpha = office ? 0.75 + rnd() * 0.25 : 0.5 + rnd() * 0.5;
-          x.fillRect(left, top, bw * 0.6, bh * 0.52);
-          x.fillStyle = '#121A2A';
-          x.globalAlpha = 0.7;
-          x.fillRect(left + bw * 0.29, top, bw * 0.028, bh * 0.52);
-          x.fillRect(left, top + bh * 0.38, bw * 0.6, bh * 0.025);
+          x.fillRect(c * bw + bw * 0.2, r * bh + bh * 0.2, bw * 0.6, bh * 0.52);
         }
       }
       x.globalAlpha = 1;
@@ -538,29 +528,12 @@ export const WINDOW_PAINT: Record<string, Paint> = {
     }],
   },
   nightSky: {
-    w: 1024, h: 512,
+    w: 16, h: 512,
     frames: [(x, w, h) => {
-      // The dome is a full sphere. The city glow belongs at its equator.
+      // v runs bottom to top on the dome: horizon glow at the bottom, deep navy overhead
       const g = x.createLinearGradient(0, h, 0, 0);
-      g.addColorStop(0, '#151933'); g.addColorStop(0.45, '#7E627A');
-      g.addColorStop(0.48, '#9D6F80'); g.addColorStop(0.50, '#795D86');
-      g.addColorStop(0.545, '#454F82'); g.addColorStop(0.622, '#253866');
-      g.addColorStop(0.73, '#172441'); g.addColorStop(1, '#080F26');
+      g.addColorStop(0, '#2A2A3E'); g.addColorStop(0.08, '#1C2240'); g.addColorStop(0.3, '#0E1530'); g.addColorStop(1, '#05070F');
       x.fillStyle = g; x.fillRect(0, 0, w, h);
-      // Long, diffuse bands of haze. Keep the seam behind the room.
-      let seed = 71;
-      const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-      for (let i = 0; i < 66; i++) {
-        x.save();
-        x.translate((0.51 + 0.48 * rnd()) * w, (0.33 + 0.17 * rnd()) * h);
-        x.scale(15 + 70 * rnd(), 0.75 + 4 * rnd());
-        const mist = x.createRadialGradient(0, 0, 0, 0, 0, 1);
-        mist.addColorStop(0, i % 3 ? 'rgba(16,22,67,0.13)' : 'rgba(243,165,179,0.07)');
-        mist.addColorStop(1, 'rgba(34,35,67,0)');
-        x.fillStyle = mist;
-        x.fillRect(-1, -1, 2, 2);
-        x.restore();
-      }
     }],
   },
 };

@@ -3,17 +3,40 @@
 import Base from '../layouts/Base.astro';
 import GraphicWalk from '../components/GraphicWalk.astro';
 import TextJourney from '../components/TextJourney.astro';
+import { LAPTOP_QUERY } from '../lib/view-mode';
+import { deliveryUrl } from '../lib/stage/delivery';
 ---
 
 <Base topbar={false} footer={false} viewportFitCover>
+  <Fragment slot="head">
+    <script is:inline define:vars={{ laptopQuery: LAPTOP_QUERY }}>
+      if (matchMedia(laptopQuery).matches) document.documentElement.dataset.homeView = '3d';
+    </script>
+    <link rel="preload" as="image" href={deliveryUrl('/assets/stage/preview.webp')} media={LAPTOP_QUERY} fetchpriority="high" />
+    <link rel="preload" as="font" type="font/ttf" href="/fonts/bebas-neue.ttf" media={LAPTOP_QUERY} crossorigin />
+  </Fragment>
+  <div id="home-stage" hidden>
+    <template><TextJourney /></template>
+    <script is:inline>
+      if (document.documentElement.dataset.homeView === '3d') {
+        const stage = document.currentScript.parentElement;
+        const template = stage.querySelector('template');
+        template.replaceWith(template.content);
+        stage.hidden = false;
+      }
+    </script>
+  </div>
   <GraphicWalk />
-  {/* Template contents cannot request their images or preloads until first shown. */}
-  <template id="home-stage-template"><TextJourney /></template>
-  <div id="home-stage" hidden></div>
 </Base>
 
 <style>
   :global(main.shell) { max-width: none; padding: 0; }
+  :global(html[data-home-view='3d']), :global(html[data-home-view='3d'] body) { background: #06080d; }
+  :global(html[data-home-view='3d']:has(#home-stage:not([hidden]) .journey:is([data-stage='loading'], [data-stage='error']))) {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  :global(html[data-home-view='3d'] [data-graphic-view]) { display: none; }
   #home-stage { background: var(--bg); }
   #home-stage[hidden] { display: none; }
   /* Keep the fixed controls visible while the rest of the paused stage has no height. */

@@ -1,0 +1,230 @@
+---
+import { deliveryUrl } from '../lib/stage/delivery';
+
+// Closed shapes in the poster's coordinates. Small details come before the
+// larger surfaces that surround them. Each interval is a share of real progress.
+const areas = [
+  // Skyline, from the tower base up to the observation deck.
+  [0, 9, 'up', 'M346 738Q379 525 388 330H409Q423 602 438 761L392 766Z'],
+  [3, 11, 'up', 'M234 732V542H257V605H292V577H322V651H348V735H234Z'],
+  [6, 13, 'up', 'M388 333L359 317V284L389 269V224L411 227V270L438 284V318L409 333Z'],
+  [8, 16, 'up', 'M438 765V552H493L537 541V751Z'],
+  [11, 20, 'up', 'M550 749V566H575V667H592V569H623V740Z'],
+  [13, 22, 'right', 'M551 727C572 591 873 590 897 732L820 749 799 722 639 717 605 739Z'],
+  [16, 24, 'up', 'M820 726V601H849V635H900V568H942V600H972V726Z'],
+  // The panes meet at the existing window frames.
+  [18, 30, 'up', 'M232 203L541 241V753L393 767 232 734Z'],
+  [23, 35, 'down', 'M549 241L787 269V752L731 729 549 751Z'],
+  [28, 40, 'up', 'M798 270L979 292V742L798 767Z'],
+  // Draw the light, shelf, books, monitors and desk individually.
+  [31, 40, 'left', 'M623 75Q605 119 654 156T787 138L833 108 644 70Z'],
+  [34, 43, 'right', 'M1006 464L1061 441 1321 436V442L1282 466 1006 470Z'],
+  [38, 46, 'right', 'M1062 442V398H1081V393H1100V398H1110V395H1124V392H1148V398H1158V440Z'],
+  [40, 48, 'down', 'M1017 505L1088 511V581L1017 568Z'],
+  [43, 51, 'up', 'M1097 514L1218 519V592L1097 580Z'],
+  [45, 52, 'down', 'M1053 574L1063 576V628L1084 632 1065 636 1032 628 1053 625Z'],
+  [47, 54, 'down', 'M1154 585L1166 586V646L1198 654 1175 659 1131 650 1154 646Z'],
+  [46, 56, 'left', 'M953 629L1046 603 1323 675V685L1217 704 953 639Z'],
+  [48, 54, 'up', 'M1208 616L1240 626 1236 674 1204 661Z'],
+  [49, 60, 'up', 'M1200 860V700L1304 687V834L1216 864Z'],
+  [51, 61, 'down', 'M942 603Q933 568 974 583L1014 593 1031 697 1054 714V727L981 751 934 732 945 708Z'],
+  // Pillows, bed, bookcase, floor, wall and ceiling.
+  [54, 63, 'up', 'M231 900V812Q257 798 353 820L415 900Z'],
+  [56, 65, 'right', 'M259 790Q290 711 324 728L381 747Q401 763 404 831L332 824Z'],
+  [59, 71, 'left', 'M170 719L395 762 732 728 1019 901H170Z'],
+  [62, 70, 'right', 'M0 285L168 391V421L0 365Z'],
+  [64, 76, 'up', 'M0 901V0H178L171 901Z'],
+  [68, 78, 'right', 'M169 0H226V741L168 725Z'],
+  [71, 82, 'left', 'M730 728L800 766 988 730 1440 853V901H1014Z'],
+  [74, 84, 'down', 'M222 185L991 282V743L799 769 730 728 395 766 222 733Z'],
+  [77, 86, 'up', 'M985 284L1440 172V861L985 738Z'],
+  [79, 89, 'right', 'M173 0H1440V177L987 288 173 188Z'],
+] as const;
+---
+<div class="opening-screen">
+  <div role="progressbar" aria-labelledby="opening-label" aria-valuenow="0" data-stage-progress>
+    <div class="reveal">
+      {/* The same crop as the 1440 × 900 apartment poster underneath. */}
+      <svg class="sketch" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true"
+        fill="none" stroke="#9ac4db" stroke-width="1.5">
+        <defs>
+          {/* A single shared image keeps every patch in the same frame. */}
+          <pattern id="apartment-colour" width="1440" height="900" patternUnits="userSpaceOnUse">
+            <image href={deliveryUrl('/assets/stage/preview.webp')} width="1440" height="900" />
+          </pattern>
+          <pattern id="draft-grid" width="120" height="120" patternUnits="userSpaceOnUse">
+            <path d="M24 0v120M48 0v120M72 0v120M96 0v120M0 24h120M0 48h120M0 72h120M0 96h120" opacity=".08" stroke-width="1" />
+            <path d="M0 120V0h120" opacity=".22" />
+            <path d="M0 7V0h7" opacity=".65" />
+          </pattern>
+          <pattern id="draft-brick" width="84" height="36" patternUnits="userSpaceOnUse" patternTransform="skewY(-5)">
+            <path d="M0 18h84M0 36h84M0 0v18m42 0v18" opacity=".21" />
+          </pattern>
+          <pattern id="draft-windows" width="13" height="16" patternUnits="userSpaceOnUse">
+            <path d="M1 1h5v7H1z" opacity=".34" />
+          </pattern>
+        </defs>
+        <path d="M0 0h1440v900H0z" fill="url(#draft-grid)" stroke="none" />
+        <g opacity=".74">
+          {/* Walls, window and ceiling light */}
+          <path d="M0 164l987 122 453-110M987 286v456l453 136M1440 857L987 730 171 794M1084 900l245-62" />
+          <path d="M1003 283l437-107v681l-437-123Z" fill="url(#draft-brick)" />
+          <path d="M119 0l-11 900M177 0l-7 900M0 285l168 106v30L0 365M0 461h116M45 463v37m0 0q-36 70 0 96 26-43 0-96Z" />
+          <path d="M224 193v546m10-533v534M540 231v520m10-518v515M786 262v472m13-469v467M977 286v441M232 205l745 86" />
+          <path d="M623 75q-18 44 31 81t133-18l46-30-189-38zM623 75q65 37 210 33M613 80Q640 0 752 0m80 108q60-44 56-108" stroke="#f6dcad" />
+          {/* Toronto */}
+          <path fill="url(#draft-windows)" d="M235 736V543h22v62h35v-26h30v73h22v89M438 766V553h58l40-11v225M552 730V566h21v103h20v-99h29v118M821 727V603h26v35h52v-69h42v33h28v123" />
+          <path d="M347 741q30-208 42-410h19q12 280 30 434M382 760l14-429m9 0 4 427M389 225v44l-28 14v18l6 7q-19 7 22 23m19 0q46-15 23-23l6-7v-16l-27-15v-43" />
+          <path d="M360 284q37-14 77 2m-77 5q38-13 77 2m-77 8q38-11 77 1m-70 6q32-6 65 1m-71 7q40-6 75 1M370 284v14m10-16v14m11-15v14m12-14v14m12-13v14m12-12v14" />
+          <path d="M551 727C572 591 873 590 897 732l-77 17-21-27-160-5-34 22ZM554 713c32-86 298-91 338 5" fill="#193144" />
+          {/* Shelf and desk */}
+          <path d="M1006 464l275-4 40-24-260 5-55 23v6l276-4 39-24v-6m-304 28v25" />
+          <path d="M1062 441v-43h10v43m2 0v-38h8v38m4 0-4-45h11l4 45m6-1v-45h8v45m3 0v-42h9v41m2 0v-47h22v6m-14 42v-42h24v42z" />
+          <path d="M953 629l93-26 277 72-106 18zM953 629v10l264 65 106-19v-10m-106 18v11m-238-59v94l16 3v-93m205 51v161l16 2V704m87-14v143l-15 3V692" />
+          <path d="M1017 505l71 6v70l-71-13zM1097 514l121 5v73l-121-12z" fill="#112333" stroke="#c1dff2" />
+          <path d="M1023 511l60 6v57l-60-10zM1103 520l109 5v60l-109-10zM1054 575v51l-22 2 33 7 18-3-21-6v-49m93 9v61l-23 2 43 9 22-4-32-7v-60M1208 616l32 10-4 48-32-13z" />
+          <path d="M1024 616q-8-26-29-30l-42-8q-19-3-11 25l19 99 50 8 19-12zM950 598l18 96 34 6 12-91zM967 704q-42-1-32 27l46 19 72-24-2-14-27-11m-47 48v27l-51 15-2 16m63-57v26l70 40v12m-76-54-4 58M956 706l-6-70-20-5-5 12 14 7 7 60" fill="#192f40" />
+          {/* Bed */}
+          <path d="M174 725l221 40 336-36 286 171H171ZM394 766l85 134m266-158-318 35" fill="#152b3c" />
+          <path d="M259 790q31-79 65-62l57 19q20 16 23 84l-72-7ZM231 814q18-20 122 7l62 79H251Z" fill="#142737" />
+        </g>
+        <path stroke-dasharray="6 7" opacity=".4" d="M0 164h1440M0 286h1440M0 464h1440M0 731h1440M175 0v900M399 0v900M730 0v900M987 0v900M1281 0v900" />
+        <g class="paint">
+          {areas.map(([start, end, direction, d]) => (
+            <g style={`--start: ${start}; --span: ${end - start}`}>
+              <path class={direction} d={d} stroke="none" fill="url(#apartment-colour)" />
+              <path class="outline" d={d} pathLength="1" stroke="#c8e5f5" />
+            </g>
+          ))}
+        </g>
+        <g class="notes" stroke-width="1">
+          <g class="tower">
+            <text x="447" y="357">CN TOWER</text>
+            <path d="M436 293l5 76h84M430 293h12m-6-6v12" />
+          </g>
+          <g class="window">
+            <text x="662" y="369">WINDOW</text>
+            <path d="M732 381h-78l-54 84M594 465h12m-6-6v12" />
+          </g>
+          <g class="desk">
+            <text x="1080" y="345">DESK</text>
+            <path d="M1066 357h120l62 99M1242 456h12m-6-6v12" />
+          </g>
+          <g class="location">
+            <text x="1080" y="193">TORONTO · 01 / 13</text>
+            <path d="M1080 207h160m-11-7v14" />
+          </g>
+        </g>
+      </svg>
+    </div>
+    <div class="caption">
+      <span id="opening-label">Loading the journey</span>
+      <div class="value"><span data-stage-percent>0</span><span class="unit">%</span></div>
+    </div>
+  </div>
+  <span role="status" aria-live="polite" data-load-status></span>
+  <div class="options">
+    <button type="button" data-retry-stage hidden>Try 3D again</button>
+    <button type="button" data-opening-graphic>Graphic</button>
+    <button type="button" data-skip-stage onclick="this.closest('section.journey').dataset.stage = 'skipped'">Read without 3D</button>
+  </div>
+</div>
+
+<style>
+  .opening-screen {
+    --edge: clamp(28px, 4vw, 80px);
+    --foot: clamp(20px, 5svh, 72px);
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    overflow: clip;
+    display: grid;
+    place-items: center;
+    color: #f3f2eb;
+    font-family: var(--f-body);
+    transition: opacity .45s ease, visibility 0s .45s;
+  }
+  [data-stage-progress] {
+    position: absolute;
+    inset: 0;
+  }
+  .reveal { height: 100%; }
+  .sketch {
+    display: block;
+    width: 100vw;
+    height: 100%;
+    background: radial-gradient(ellipse at 48% 45%, #20384b, #0b1520 80%);
+  }
+  .notes text { fill: #c3deeb; stroke: none; font: 400 13px var(--f-mono); letter-spacing: .1em; }
+  /* Draw the perimeter, then retire the stroke as the colour reaches the edge. */
+  .paint > g {
+    --amount: clamp(0, (var(--progress, 0) * 100 - var(--start)) / var(--span), 1);
+    --unfilled: calc((1 - var(--amount)) * 100%);
+  }
+  .paint path { transition: clip-path .46s ease-out; }
+  @supports not (clip-path: inset(0) fill-box) { .paint { display: none; } }
+  .up { clip-path: inset(var(--unfilled) 0 0 0) fill-box; }
+  .down { clip-path: inset(0 0 var(--unfilled) 0) fill-box; }
+  .right { clip-path: inset(0 var(--unfilled) 0 0) fill-box; }
+  .left { clip-path: inset(0 0 0 var(--unfilled)) fill-box; }
+  .paint .outline {
+    stroke-dasharray: 1;
+    stroke-dashoffset: calc(1 - 2 * var(--amount));
+    transition: stroke-dashoffset .46s ease-out;
+  }
+  .tower { --at: .18; }
+  .window { --at: .30; }
+  .desk { --at: .52; }
+  .location { --at: .82; }
+  @media (prefers-reduced-motion: no-preference) {
+    .notes g { opacity: clamp(0, (var(--at) - var(--progress, 0)) * 100, 1); }
+  }
+  @media (max-aspect-ratio: 6/5), (min-aspect-ratio: 5/2) { .location { display: none; } }
+  @media (max-aspect-ratio: 1/1) { .notes { display: none; } }
+  .caption {
+    position: absolute;
+    inset: auto 0 0;
+    padding: 16svh var(--edge) var(--foot);
+    background: linear-gradient(transparent, #060b14ad 55%, #060b14e6);
+    text-align: right;
+    text-shadow: 0 1px 10px #060b14;
+    color: #c6dae6;
+  }
+  #opening-label {
+    font: 400 clamp(17px, 1.4vw, 22px)/1.4 var(--f-body);
+    letter-spacing: -.015em;
+  }
+  .value {
+    display: flex;
+    justify-content: end;
+    margin-top: 8px;
+    font: 350 clamp(58px, 5.6vw, 96px)/1 var(--f-body);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -.05em;
+  }
+  [data-stage-percent] { color: #f4f7fa; }
+  .unit { margin: .13em 0 0 .18em; font-size: .5em; }
+  .options { position: absolute; bottom: var(--foot); left: var(--edge); display: flex; gap: 22px; }
+  button {
+    padding: 10px 0;
+    background: none;
+    border: 0;
+    color: #d2dae2;
+    font: 400 14px/1.4 var(--f-body);
+    text-decoration: underline;
+    text-decoration-color: #818c9a;
+    text-underline-offset: 5px;
+    cursor: pointer;
+  }
+  button:hover, button:focus-visible { color: white; text-decoration-color: currentColor; }
+  :global(.journey:not([data-stage='error'])) [data-load-status] { position: absolute; clip-path: inset(50%); }
+  :global(.journey[data-stage='error']) [data-stage-progress] { display: none; }
+  :global(.journey[data-stage='error']) .opening-screen { background: #0b1520; }
+  :global(.journey[data-stage='skipped']) .opening-screen { display: none; }
+  :global(.journey[data-stage='ready']) .reveal { display: none; }
+  :global(.journey[data-stage='ready']) .opening-screen { opacity: 0; visibility: hidden; pointer-events: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .opening-screen { transition: none; }
+    .paint { display: none; }
+  }
+</style>

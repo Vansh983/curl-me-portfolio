@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LAPTOP_QUERY } from '../src/lib/view-mode.ts';
 
 /** Stable URLs by content: a changed model never reuses a year-cached URL. */
 export function deliveryManifest(publicDir) {
@@ -31,6 +32,14 @@ export default function stageDelivery() {
           await mkdir(dirname(destination), { recursive: true });
           await writeFile(destination, file.content);
         }
+        // modulepreload's media handling is not a viewport gate in every browser.
+        // Create the link only on laptops, before the home controller import chain.
+        const output = fileURLToPath(dir), chunks = readdirSync(join(output, '_astro'));
+        const runtime = chunks.find(file => /^stage-run\..*\.js$/.test(file));
+        if (!runtime) throw new Error('Stage runtime chunk missing from delivery output');
+        const homepage = join(output, 'index.html'), html = readFileSync(homepage, 'utf8');
+        const preload = `<script>if(matchMedia(${JSON.stringify(LAPTOP_QUERY)}).matches){const l=document.createElement('link');l.rel='modulepreload';l.href=${JSON.stringify(`/_astro/${runtime}`)};l.crossOrigin='anonymous';document.head.appendChild(l)}</script>`;
+        await writeFile(homepage, html.replace('</head>', `${preload}</head>`));
       },
     },
   };

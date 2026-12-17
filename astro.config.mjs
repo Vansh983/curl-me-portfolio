@@ -2,6 +2,7 @@
 import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
 import stageDelivery from './scripts/stage-delivery.mjs';
+import stagePrograms from './scripts/stage-programs.mjs';
 
 // Static output. No adapter: every route is a file on the CDN.
 // The only dynamic hop is Vercel Routing Middleware (see /middleware.ts) for curl.
@@ -13,7 +14,7 @@ export default defineConfig({
   vite: {
     // A second preview or Astro's sync step can replace a running server's
     // optimized Three.js files. Give each dev port its own dependency cache.
-    plugins: [{
+    plugins: [stagePrograms(), {
       name: 'dev-server-cache',
       apply: 'serve',
       config({ server }) {

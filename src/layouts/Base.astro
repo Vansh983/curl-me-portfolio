@@ -65,6 +65,7 @@ const path = Astro.url.pathname.replace(/\/$/, '');
 
     <link rel="preload" as="font" type="font/woff2" href="/fonts/space-grotesk.woff2" crossorigin />
     <link rel="preload" as="font" type="font/woff2" href="/fonts/inter.woff2" crossorigin />
+    <slot name="head" />
 
     <script type="speculationrules" is:inline>
       {"prefetch":[{"where":{"href_matches":"/*"},"eagerness":"moderate"}]}
