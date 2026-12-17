@@ -7,7 +7,7 @@
 // the shells (shell.ts), the props (built.ts) and the materials (materials.ts) are pure and tested.
 import {
   WebGLRenderer, LoadingManager, Scene, PerspectiveCamera, Color, Fog, Light, DirectionalLight, HemisphereLight, PointLight, Mesh, SkinnedMesh, Group, Quaternion, Euler, Matrix4, Object3D, ShaderMaterial, UniformsUtils, UniformsLib,
-  BufferGeometry,
+  BufferGeometry, InstancedMesh,
   Points,
   PointsMaterial,
   AdditiveBlending, BufferAttribute, MeshStandardMaterial, MeshPhysicalMaterial, MeshBasicMaterial, PlaneGeometry, BoxGeometry, Texture, CanvasTexture, VideoTexture, TextureLoader,
@@ -33,9 +33,10 @@ import { DOLLY, makeDolly, type Frame } from '../lib/stage/dolly.ts';
 import { buildShell, type Slab } from '../lib/stage/shell.ts';
 import type { Built, BuiltSurface } from '../lib/stage/built.ts';
 import { createGeometrySource } from './stage-geometry.ts';
-import { budgetGltf, cloneStaticModel } from './stage-gltf';
-import { stagePrograms } from './stage-programs';
+import { budgetGltf, cloneStaticModel, instanceOrca } from './stage-gltf';
+import { copyStageMaterial, stagePrograms } from './stage-programs';
 import { settleRoom, withoutHiddenRooms } from './stage-matrices';
+import { stageViews } from './stage-views';
 import { stageTextures } from './stage-textures';
 import { loadInOrder, yieldToBrowser } from '../lib/stage/loading.ts';
 import { deliveryUrl } from '../lib/stage/delivery.ts';
@@ -838,6 +839,10 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
 
   // ---- the sets
   const groups: Group[] = SETS.map((S, i) => { const g = new Group(); g.position.set(...toWorld(i, S.at ?? [0, 0, 0])); g.rotation.y = yawOf(i); return g; }); // a set written about its own origin stands where `at` and the world (world.ts) put it, for good
+  const cities = SETS.map(() => [] as Object3D[]);
+  const harbourEdge = new Group();
+  const streetGround: Object3D[] = [];
+  let drawViews: ReturnType<typeof stageViews>;
   const owners = new WeakMap<Object3D, Group>();
   const materialsIn = new WeakMap<Material, Set<Group>>();
   const ownObjects = (root: Object3D, set: number) => root.traverse(o => {
@@ -1139,7 +1144,9 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       obj = new Group();
       addScreen(obj, p, p.live === 'tv' ? videoTex : paintTex(p.screen ?? 'screen', p.screen ? 0 : 1), true);
     } else if (p.model) {
-      obj = await cloneStaticModel((await loadModel(p.model)).scene, breathe);
+      const source = (await loadModel(p.model)).scene;
+      const instances = p.model === 'digital_orca' ? instanceOrca(source) : undefined;
+      obj = instances ?? await cloneStaticModel(source, breathe);
       obj.traverse((o) => { if (o instanceof Mesh) o.name = `m|${p.model}|${o.name}|${p.live ?? ''}`; });
       if (p.live === 'fan') live.fans.push(obj);
       if (p.live === 'pendant' && !baked) {
@@ -1167,7 +1174,8 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       live.backdrops.push({ root: obj, sets: [1, 2] });
     }
     if (p.live === 'city' || p.live === 'sky' || p.live === 'flight') {
-      const sets = p.live === 'sky' ? [Math.max(0, set - 1), set] : [set];
+      if (p.live === 'city' && (set !== 10 || p.indoor === 'in')) cities[set].push(obj);
+      const sets = p.live === 'sky' ? [set - 1, set, set + 1] : [set];
       obj.visible = sets.includes(curSet);
       live.backdrops.push({ root: obj, sets });
     }
@@ -1182,6 +1190,11 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       else flightWorld.add(obj);
       if (!flightRoll.parent) groups[set].add(flightRoll);
     } else groups[set].add(obj);
+    // Through Sydney's glass from the auditorium we also see the near edge
+    // of set 8. Share its static geometry without drawing the entire walk.
+    if (set === 8 && (p.build === 'promenade' || p.build === 'quayRail' ||
+      (p.live === 'walkLamp' && p.at[2] === WALK_LAMPS[0]))) harbourEdge.add(obj.clone());
+    if (set === 8 && (p.build === 'walkHedge' || p.build === 'walkLand')) streetGround.push(obj);
     if (p.live === 'person' && p.person) attachHair(obj, p.person);
     if (p.live === 'mover' && p.mover) { obj.rotation.order = 'YXZ'; live.movers.push({ obj, kind: p.mover, turn: (p.rot?.[1] ?? 0) * D, set }); }
     if (p.indoor) live.indoor.push({ obj, set, mode: p.indoor, kind: p.live === 'mover' ? 'mover' : p.live === 'city' ? 'backdrop' : 'prop' });
@@ -1397,6 +1410,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     mesh.name = 'torontoSkyline'; mesh.frustumCulled = false; mesh.renderOrder = -1; // behind the glass and everything else that is clear
     mesh.visible = curSet === set;
     groups[set].add(mesh);
+    cities[set].push(mesh);
     live.backdrops.push({ root: mesh, sets: [set] });
   };
 
@@ -1743,6 +1757,8 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     // set's group in turn left it in the last one, and the plaza's sky went black in dark mode). It shows whenever the
     // set, the one before (seen back through the door) or the one ahead (seen through the exit) is open-air
     sky.visible = !homeNight && !SETS[i].sky && (SETS[i].outlook === true || [i - 1, i, i + 1].some((k) => SETS[k]?.env === 'sky'));
+    // Delhi's day sky sits behind the apartment's night sky down the passage.
+    sky.scale.setScalar(i === 1 ? 1.04 : 1);
     dome.visible = !!SETS[i].sky; // the walk is under its own skies
     // the sets share one scene in a ring; only a neighbour can be seen through a door, so the rest are
     // hidden. A neighbour stays visible through the doorway both ways, so a door is never a void that
@@ -1761,6 +1777,16 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     if (i === 1 && tubeClock < 0) tubeClock = 0;
   };
 
+  const showWalkSky = (a: Air) => {
+    domeU.mapA.value = skyMaps[a.sky] ?? null;
+    domeU.mapB.value = skyMaps[a.into] ?? domeU.mapA.value;
+    domeU.turnA.value = skyTurn(a.sky); domeU.turnB.value = skyTurn(a.into);
+    domeU.lookA.value.set(...SKY_LOOK[a.sky]); domeU.lookB.value.set(...SKY_LOOK[a.into]);
+    domeU.mixAB.value = a.mix; domeU.dim.value = a.dim; domeU.mist.value = a.mist;
+    domeU.mistColor.value.set(a.fog.color);
+    dome.visible = domeU.mapA.value !== null;
+    dome.position.copy(camera.position);
+  };
   // review only: ?cam=x,y,z,lx,ly,lz pins the camera anywhere, so a set can be looked at from outside the dolly; ?set=i lights it as that set
   const pinned = new URLSearchParams(location.search).get('cam')?.split(',').map(Number);
   const pinnedSet = Number(new URLSearchParams(location.search).get('set') ?? 'NaN');
@@ -1822,14 +1848,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     walkAir = air && WALK_SETS.has(f.set) ? air : undefined;
     if (walkAir) {
       const a = walkAir, showing: SkyName = a.mix < 0.5 ? a.sky : a.into;
-      domeU.mapA.value = skyMaps[a.sky] ?? null;
-      domeU.mapB.value = skyMaps[a.into] ?? domeU.mapA.value;
-      domeU.turnA.value = skyTurn(a.sky); domeU.turnB.value = skyTurn(a.into);
-      domeU.lookA.value.set(...SKY_LOOK[a.sky]); domeU.lookB.value.set(...SKY_LOOK[a.into]);
-      domeU.mixAB.value = a.mix; domeU.dim.value = a.dim; domeU.mist.value = a.mist;
-      domeU.mistColor.value.set(a.fog.color);
-      dome.visible = domeU.mapA.value !== null;
-      dome.position.copy(camera.position);
+      showWalkSky(a);
       const env = a.inside > 0.5 ? roomEnvironments.get(f.set)?.texture ?? studioEnv : skyEnvs[showing]?.texture ?? skyEnv;
       if (scene.environment !== env) scene.environment = env;
       // in the hall beyond Volta's far wall the crowd is on its feet: the door into the wing fits its case, so nothing of
@@ -1857,17 +1876,25 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   let hovered: Placed | undefined, pointer: { x: number; y: number } | undefined;
   const accent = new Color(cssVar('--acc'));
   const tinted = new Map<Mesh, Material | Material[]>();
+  const highlights = new WeakMap<MeshStandardMaterial, MeshStandardMaterial>();
+  const highlight = (source: Material) => {
+    if (!(source instanceof MeshStandardMaterial)) return source;
+    let copy = highlights.get(source);
+    if (!copy) {
+      copy = copyStageMaterial(source);
+      copy.emissive.copy(accent);
+      copy.emissiveIntensity = 0.28;
+      highlights.set(source, copy);
+    }
+    return copy;
+  };
   const tint = (h: Placed, on: boolean) => {
     for (const o of [h.root, ...h.meshes]) o.traverse((m) => {
       if (!(m instanceof Mesh)) return;
       if (on) {
-        if (!tinted.has(m)) tinted.set(m, m.material);
-        const list = (Array.isArray(m.material) ? m.material : [m.material]).map((x) => {
-          const c = x.clone();
-          if (c instanceof MeshStandardMaterial) { c.emissive.copy(accent); c.emissiveIntensity = 0.28; }
-          return c;
-        });
-        m.material = Array.isArray(m.material) ? list : list[0];
+        if (tinted.has(m)) return;
+        tinted.set(m, m.material);
+        m.material = Array.isArray(m.material) ? m.material.map(highlight) : highlight(m.material);
       } else if (tinted.has(m)) {
         m.material = tinted.get(m)!;
         tinted.delete(m);
@@ -2324,6 +2351,16 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       groups.forEach((g, i) => { g.visible = visibility[i]; });
     });
     if (capturedPhone) frame(mainFrame);
+    const through = drawViews(homeNight ? 0 : mainFrame.set);
+    // The promenade lawn overlaps the auditorium behind Sydney's east door.
+    for (const ground of streetGround) ground.visible = mainFrame.set !== 7 || !!through;
+    if (mainFrame.set === 7 || mainFrame.set === 11) {
+      // The sky through an open door belongs to the place outside. The room
+      // keeps its own light, exposure, weather and environment.
+      if (through) showWalkSky(through);
+      else dome.visible = false;
+      sky.visible = !dome.visible;
+    }
     // the 2020 room stands behind Google's door with the aircraft off its west door: the lawn and the aircraft would stand in
     // one another's way outside it, so each shows only while its own door is open, and the two doors are never open together
     if (mainFrame.set === 4) { groups[3].visible = (roomDoors().lawn?.open ?? 1) > 0.001; groups[5].visible = (roomDoors().bridge?.open ?? 0) > 0.001; }
@@ -2618,7 +2655,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     }
     for (const carried of [...(TOUR_SETS.has(i) ? [heldLaptop] : []), ...(i === 11 ? [heldDegree, thrownBall] : []), ...(i === 10 ? [heldCoffee] : [])]) carried?.traverse(take);
     if (S.outlook === true || S.env === 'sky') objects.push(sky);
-    if (S.sky) objects.push(dome);
+    if (S.sky || i === 7 || i === 11) objects.push(dome);
     if (WALK_SETS.has(i)) for (const object of scene.children) if (object.name.startsWith('b|weather|')) objects.push(object);
     const roomLights: Array<{ clone: Light; set: number; visible: boolean }> = [];
     for (const light of lights) {
@@ -2634,6 +2671,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     const proxies: Object3D[] = [];
     for (const object of objects) {
       const proxy = object.clone(false); proxy.matrixAutoUpdate = false; proxy.matrix.copy(object.matrixWorld); proxy.frustumCulled = false; proxy.visible = true;
+      if (object instanceof InstancedMesh && proxy instanceof InstancedMesh) proxy.instanceMatrix = object.instanceMatrix;
       proxies.push(proxy);
       await breathe();
     }
@@ -2727,6 +2765,9 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     ]);
     await waitActive();
     scene.add(...groups);
+    groups[6].add(harbourEdge);
+    live.backdrops.push({ root: harbourEdge, sets: [6] });
+    drawViews = stageViews(cities, live.doors, camera, harbourEdge);
     const moving = new Set([flightRoll, flightWorld, ...live.fans, ...live.doors.map(d => d.obj),
       ...live.drops.map(d => d.obj), ...live.cues.map(d => d.obj), ...live.movers.map(d => d.obj)]);
     for (const [i, group] of groups.entries()) {

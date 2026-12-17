@@ -1,4 +1,13 @@
-import type { Camera, Object3D, WebGLRenderer, WebGLRenderTarget } from 'three';
+import type { Camera, Material, Object3D, WebGLRenderer, WebGLRenderTarget } from 'three';
+
+/** Three's Material.clone omits shader hooks. Keep the original lighting program
+ * when changing only a tint or adding a window mask. */
+export function copyStageMaterial<T extends Material>(source: T): T {
+  const copy = source.clone();
+  copy.onBeforeCompile = source.onBeforeCompile;
+  copy.customProgramCacheKey = source.customProgramCacheKey;
+  return copy;
+}
 
 /** Poll every variant, including the back face of a transparent double-sided material. */
 export function stagePrograms(renderer: WebGLRenderer, waitActive: () => Promise<void>) {

@@ -39,7 +39,7 @@ export interface Shell {
   walls?: InnerWall[]; // partitions: an apartment is rooms, not one box
 }
 
-/** `city`: a backdrop shown only in its own set; `sky`: a backdrop shown in its set and the one before it (seen through the exit door). */
+/** `city`: a backdrop scoped to a set and its sightlines (stage-views.ts). `sky`: also seen through either neighbouring door. */
 export type Live = 'fan' | 'tv' | 'monitor' | 'tube' | 'curtain' | 'water' | 'bulb' | 'lamp' | 'pendant' | 'downlight' | 'screen' | 'city' | 'sky' | 'door' | 'drop' | 'flight' | 'person' | 'walkLamp' | 'mover' | 'glow';
 
 /** Something standing in a set: a scanned model by manifest id, or a code-built prop by name. */

@@ -87,3 +87,4 @@
 - [79. Open directly on the apartment](79-quiet-opening.md) Remove the loading card and keep the desk visible while the room loads.
 - [80. From blueprint to apartment](80-blueprint-opening.md) Reveal the night apartment as all 13 rooms prepare for Scroll and Walk.
 - [81. Filling the blueprint](81-filling-the-blueprint.md) Trace and fill the apartment one shape at a time and refine the loading type.
+- [82. Views through open doors](82-views-through-open-doors.md) Keep the view beyond each room visible from the first sightline in Scroll and Walk.

@@ -1,4 +1,4 @@
-import type { Object3D } from 'three';
+import { Group, InstancedMesh, Mesh, type Material, type Object3D } from 'three';
 import type { GLTFLoader, GLTFParser } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 /** Fill the loader's own node cache in slices, retaining its materials, meshopt,
@@ -47,4 +47,32 @@ export async function cloneStaticModel(source: Object3D, breathe: () => Promise<
   const result = source.clone(false);
   for (const child of source.children) result.add(await cloneStaticModel(child, breathe));
   return result;
+}
+
+/** Digital Orca has 962 placements of the same cube, in four materials.
+ * Keep the exact transforms, including the nested scales in the GLB. */
+export function instanceOrca(source: Object3D): Group | undefined {
+  source.updateMatrixWorld(true);
+  const batches = new Map<Material, Mesh[]>();
+  let supported = true;
+  source.traverse(o => {
+    if (!(o instanceof Mesh)) return;
+    const m = o.material;
+    if (Array.isArray(m) || m.transparent || o.matrixWorld.determinant() < 0) { supported = false; return; }
+    const batch = batches.get(m);
+    if (!batch) batches.set(m, [o]);
+    else if (batch[0].geometry === o.geometry) batch.push(o);
+    else supported = false;
+  });
+  if (!supported || !batches.size) return;
+  const model = new Group();
+  for (const [material, blocks] of batches) {
+    const first = blocks[0], cubes = new InstancedMesh(first.geometry, material, blocks.length);
+    cubes.name = first.name;
+    cubes.castShadow = first.castShadow;
+    cubes.receiveShadow = first.receiveShadow;
+    blocks.forEach((block, i) => cubes.setMatrixAt(i, block.matrixWorld));
+    model.add(cubes);
+  }
+  return model;
 }
