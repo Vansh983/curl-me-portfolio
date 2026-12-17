@@ -63,7 +63,7 @@ function stadiumRoof(roof: Sink, ring: Array<[number, number]>, eave: number, to
       const u = u0 + Math.cos(a) * halfWidth * panel.width * section, d = v0 + v * halfLength;
       return [u * c - d * s, eave + (top - eave) * Math.sin(a) * panel.rise * section, u * s + d * c];
     };
-    const rows = panel.cap ? 12 : 4, bays = 24;
+    const rows = panel.cap ? 20 : 4, bays = 48;
     for (let i = 0; i < rows; i++) {
       const v = panel.from + (panel.to - panel.from) * i / rows;
       const next = panel.from + (panel.to - panel.from) * (i + 1) / rows;
@@ -139,23 +139,42 @@ export function cnTower(shaft: Sink, pod: Sink, lights: Sink, height = CN_HEIGHT
       rings.push({ c: [tx + dir[0] * mid, H(y), tz + dir[2] * mid] as V3, u: dir, v: side, ru: (r1 - r0) / 2, rv: t });
     }
     rings.push({ ...rings[rings.length - 1], c: [rings[rings.length - 1].c[0], H(330), rings[rings.length - 1].c[2]] as V3, ru: 0.1, rv: 0.1 });
-    shaft.loft(rings, 10);
+    shaft.loft(rings, closeUp ? 16 : 10);
   }
   if (closeUp) {
     const point = (r: number, y: number, a: number): V3 => [tx + r * Math.cos(a), H(y), tz + r * Math.sin(a)];
-    // The dark elevator runs sit between the three concrete buttresses.
+    // Recess the elevator glass between two rails. Follow the core's changing taper.
     for (let side = 0; side < 3; side++) {
       const a = Math.PI / 6 + side * 2 * Math.PI / 3;
-      shaft.color('#495466').quad(point(9.4, 0, a - 0.21), point(6.85, 330, a - 0.21), point(6.85, 330, a + 0.21), point(9.4, 0, a + 0.21));
+      const run = (y: number, angle: number, depth = 0): V3 => {
+        const r = y <= 120 ? 9 - y / 80 : 7.5 - (y - 120) / 210;
+        return point(r + 0.36 + depth, y, a + angle);
+      };
+      for (let y = 0; y < 330; y += 10) {
+        const top = y + 10;
+        shaft.color('#46576B').quad(run(y, -0.21), run(top - 0.6, -0.21), run(top - 0.6, 0.21), run(y, 0.21));
+        shaft.color('#8793A0').quad(run(top - 0.6, -0.21), run(top, -0.21), run(top, 0.21), run(top - 0.6, 0.21));
+      }
+      for (const [bottom, top] of [[0, 120], [120, 330]]) {
+        for (const edge of [-0.21, 0.21]) {
+          const left = edge - 0.036, right = edge + 0.036;
+          shaft.color('#B5BDC7').quad(run(bottom, left, 0.15), run(top, left, 0.15), run(top, right, 0.15), run(bottom, right, 0.15));
+        }
+      }
     }
-    const deck = (colour: string, profile: Array<[number, number]>, sides = 36) =>
+    const deck = (colour: string, profile: Array<[number, number]>, sides = 48) =>
       pod.color(colour).lathe(prof(profile), tx, 0, tz, 1, 1, 0, sides);
     // Build the two levels of glazing as bays between the pale deck edges and the round radome.
     const windows = (r0: number, y0: number, r1: number, y1: number) => {
       const panes = ['#77899C', '#536479', '#D8C8A6', '#788DA1', '#62778F', '#A5ADB5', '#566B81'];
       for (let j = 0; j < 36; j++) {
         const a = 2 * Math.PI * j / 36, b = 2 * Math.PI * (j + 1) / 36, post = a + (b - a) * 0.13;
-        pod.color('#CBD2D8').quad(point(r0, y0, a), point(r1, y1, a), point(r1, y1, post), point(r0, y0, post));
+        const reveal = 0.34;
+        pod.color('#CBD2D8').quad(point(r0 + reveal, y0, a), point(r1 + reveal, y1, a), point(r1 + reveal, y1, post), point(r0 + reveal, y0, post));
+        for (const edge of [a, post]) {
+          const inset = edge === a ? 0 : reveal;
+          pod.color('#566472').quad(point(r0 + inset, y0, edge), point(r1 + inset, y1, edge), point(r1 + reveal - inset, y1, edge), point(r0 + reveal - inset, y0, edge));
+        }
         pod.color(panes[j % panes.length]).quad(point(r0, y0, post), point(r1, y1, post), point(r1, y1, b), point(r0, y0, b));
       }
     };
@@ -185,6 +204,12 @@ export function cnTower(shaft: Sink, pod: Sink, lights: Sink, height = CN_HEIGHT
   lights.sphere(tx, H(553), tz, 3.5, 3.5, 3.5, 8, 6).sphere(tx, H(505), tz, 3, 3, 3, 8, 6).sphere(tx, H(458), tz, 3, 3, 3, 8, 6);
   // lit from below and the front, as the floodlights do it: the fins' edges catch, the faces fall off
   shade(shaft, [-0.35, -0.25, 1], 0.28, 0.85);
+  // The lower legs fall into the surrounding buildings' shadow. Keep the cool
+  // concrete colour at deck height and leave the distant daytime tower alone.
+  if (closeUp) for (let i = 0; i < shaft.pos.length; i += 3) {
+    const light = 0.18 + 0.82 * Math.min(1, shaft.pos[i + 1] / H(265));
+    for (let j = 0; j < 3; j++) shaft.col[i + j] *= light;
+  }
   shade(pod, [-0.3, -0.6, 0.9], 0.3, 0.9);
 }
 

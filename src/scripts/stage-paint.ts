@@ -19,7 +19,8 @@ export const canvas2d = (w: number, h: number): HTMLCanvasElement => {
 
 export const loadImage = (src: string): Promise<HTMLImageElement | null> => new Promise((res) => {
   const i = new Image();
-  i.onload = () => res(i);
+  i.decoding = 'async';
+  i.onload = () => { void i.decode().then(() => res(i), () => res(i)); };
   i.onerror = () => res(null);
   i.src = deliveryUrl(src);
 });

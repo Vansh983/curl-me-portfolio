@@ -146,7 +146,8 @@ function schedule() {
 }
 function place() {
   root.dataset.laptop = String(isLaptop());
-  if (view.hidden) return;
+  // The desktop opening hides Graphic in CSS before home-view sets hidden.
+  if (view.hidden || root.dataset.homeView === '3d') return;
   measure();
   current = targetDistance();
   draw(current);

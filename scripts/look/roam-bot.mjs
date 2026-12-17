@@ -17,10 +17,16 @@ await s.page.click('[data-mode="walk"]');
 await s.page.waitForFunction(() => document.querySelector('section.journey').dataset.mode === 'walk', null, { timeout: 60000 });
 const result = await s.page.evaluate(({ path, N, span, to, run, back, every }) => new Promise((done) => {
   const roam = window.__stage.roam(), LOOK = 0.0022;
+  // A pickup gaining or losing focus used to start another animation loop.
+  const step = roam.step.bind(roam);
+  let steps = 0, maxSteps = 0;
+  roam.step = (dt) => { steps++; return step(dt); };
   let last = performance.now(), best = roam.q, bestAt = last, said = last, used = 0, homed = 0, frames = 0, slow = 0, t0 = last;
   roam.key('KeyW', true);
   if (run) roam.key('ShiftLeft', true);
   const tick = (now) => {
+    maxSteps = Math.max(maxSteps, steps);
+    steps = 0;
     const st = roam.state(), q = roam.q, c = q * span;
     if (!st.riding) { roam.key('KeyW', true); if (run) roam.key('ShiftLeft', true); } // held again each frame: a ride lets every key go
     frames++; if (now - last > 34) slow++;
@@ -46,7 +52,7 @@ const result = await s.page.evaluate(({ path, N, span, to, run, back, every }) =
     roam.key('KeyA', side === 'KeyA'); roam.key('KeyD', side === 'KeyD');
     if (now - said > every) { said = now; console.log('bot c', c.toFixed(3), 'set', st.set, 'at', st.pos.map((v) => v.toFixed(2)).join(','), st.riding ? 'riding' : ''); }
     // The final doorway returns to set 0; nearest-path progress can then wrap to the start.
-    if (back ? c <= to + 0.02 : c >= to - 0.02 || (best * span > 18 && st.set === 0)) return done({ ok: true, c, secs: (now - t0) / 1000, frames, slow });
+    if (back ? c <= to + 0.02 : c >= to - 0.02 || (best * span > 18 && st.set === 0)) return done({ ok: maxSteps === 1, c, secs: (now - t0) / 1000, frames, slow, maxSteps });
     if (now - bestAt > (st.riding ? 30000 : 5000)) return done({ ok: false, c, at: st.pos, yaw: st.yaw, set: st.set, prompt: roam.prompt, secs: (now - t0) / 1000, frames, slow });
     requestAnimationFrame(tick);
   };
@@ -55,3 +61,4 @@ const result = await s.page.evaluate(({ path, N, span, to, run, back, every }) =
 console.log(JSON.stringify(result));
 await s.page.screenshot({ path: `${dir}/${result.ok ? 'end' : 'stuck'}-${result.c.toFixed(2)}.png` });
 await s.close();
+if (!result.ok) process.exitCode = 1;

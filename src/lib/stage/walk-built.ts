@@ -518,9 +518,17 @@ export const WALK_BUILT: Record<string, () => BuiltPart> = {
       piece(letters.out(), { paint: 'voltaLetters' })];
   },
   /** A coffee to go: a paper cup in its sleeve under a black lid, 12 cm tall. At the origin. */
-  paperCup: () => [piece(new Sink().lathe([[0.029, 0], [0.04, 0.105]], 0, 0, 0, 1, 1, 0, 24).cylinder(0, 0.002, 0, 0.029, 0.004, 24).out(), M('paperWhite'), { smooth: true }),
-    piece(new Sink().lathe([[0.0335, 0.03], [0.0385, 0.078]], 0, 0, 0, 1, 1, 0, 24).out(), M('cardboard'), { smooth: true }),
-    piece(new Sink().lathe([[0.0425, 0.102], [0.0425, 0.112], [0.036, 0.122], [0.001, 0.122]], 0, 0, 0, 1, 1, 0, 24).out(), M('bezel'), { smooth: true })],
+  paperCup: () => {
+    const cup = new Sink().lathe([[0.028, 0], [0.029, 0.001], [0.029, 0.004], [0.0285, 0.005], [0.04, 0.105]], 0, 0, 0, 1, 1, 0, 48)
+      .cylinder(0, 0.002, 0, 0.028, 0.004, 48);
+    const sleeve = new Sink().lathe([[0.031, 0.03], [0.0335, 0.03], [0.0385, 0.078], [0.036, 0.078]], 0, 0, 0, 1, 1, 0, 48, [0, 0, 0.226, 0.048]);
+    // Rolled lip over the paper rim, snap groove and recessed centre of the moulded lid.
+    const lid = new Sink().lathe([[0.039, 0.102], [0.042, 0.102], [0.0425, 0.103], [0.0425, 0.106],
+      [0.041, 0.107], [0.041, 0.11], [0.04, 0.111], [0.038, 0.111], [0.036, 0.121], [0.035, 0.122],
+      [0.029, 0.122], [0.028, 0.121], [0.025, 0.114], [0.023, 0.113], [0, 0.113]], 0, 0, 0, 1, 1, 0, 48);
+    return [piece(cup.out(), M('paperWhite'), { smooth: true }), piece(sleeve.out(), M('cardboard'), { smooth: true }),
+      piece(lid.out(), M('bezel'), { smooth: true })];
+  },
   /**
    * A sign of the walk (walk.ts SIGNS): the mark cut out, 10 cm deep (seven leaves of it one behind the next), its
    * foot on a granite plinth 35 cm high. At the origin, facing -z, the way he comes; its left on his left.

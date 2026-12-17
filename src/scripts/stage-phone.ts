@@ -1,5 +1,5 @@
 // Fixed-proportion 3D handset. Its screen is the classroom from the first visible frame.
-import { Scene, OrthographicCamera, PerspectiveCamera, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, ShaderMaterial, PlaneGeometry, CircleGeometry, Group, WebGLRenderTarget, HalfFloatType, Vector2, DirectionalLight, HemisphereLight, Shape, ExtrudeGeometry, CanvasTexture, SRGBColorSpace, type WebGLRenderer } from 'three';
+import { Scene, OrthographicCamera, PerspectiveCamera, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, ShaderMaterial, PlaneGeometry, CircleGeometry, Group, WebGLRenderTarget, HalfFloatType, Vector2, DirectionalLight, HemisphereLight, Shape, ExtrudeGeometry, CanvasTexture, SRGBColorSpace, type WebGLRenderer, type Camera } from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { phoneAt, CLASSROOM_VIEW, phoneLayout } from '../lib/stage/flight.ts';
 import { toWorld } from '../lib/stage/world.ts';
@@ -68,13 +68,14 @@ export function createPhone(renderer: WebGLRenderer) {
     target.setSize(width, Math.round(width / aspect));
   };
   return {
-    async prepare() {
+    async prepare(prepareScene: (scene: Scene, camera: Camera, target: WebGLRenderTarget | null) => Promise<void>) {
       const size = renderer.getSize(new Vector2());
       fitTarget(size.x / size.y);
       renderer.initRenderTarget(target);
       renderer.initTexture(barTex);
-      await renderer.compileAsync(scene, camera);
       const previous = renderer.getRenderTarget(), warm = new WebGLRenderTarget(8, 8);
+      await prepareScene(scene, camera, null);
+      await prepareScene(scene, camera, warm);
       renderer.setRenderTarget(warm); renderer.render(scene, camera); renderer.setRenderTarget(previous);
       warm.dispose();
     },

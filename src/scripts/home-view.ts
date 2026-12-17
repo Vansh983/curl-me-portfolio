@@ -1,11 +1,11 @@
 // Switches between graphic, scroll and Walk views on the home page.
 import { isLaptop, LAPTOP_QUERY } from '../lib/view-mode';
 import './about-text';
+import { stageNotice } from './stage-notice';
 
 const graphic = document.querySelector<HTMLElement>('[data-graphic-view]')!;
 const stage = document.getElementById('home-stage')!;
 const layout = matchMedia(LAPTOP_QUERY);
-const template = document.getElementById('home-stage-template') as HTMLTemplateElement;
 let selected: 'scroll' | 'walk' | 'graphic' = 'scroll';
 let pendingMode = true;
 let applyingMode = false;
@@ -53,6 +53,7 @@ function show() {
   else if (active === '3d') {
     stageY = scrollY;
     controller?.setActive(false);
+    if (journey) stageNotice(journey).setActive(false);
   }
   active = next;
   document.documentElement.dataset.homeView = next;
@@ -63,10 +64,17 @@ function show() {
   } else {
     dispatchEvent(new Event('graphic:hide'));
     if (!journey) {
-      stage.appendChild(template.content);
-      template.remove();
+      // A phone resized to laptop width still has the inert desktop template.
+      const template = stage.querySelector('template');
+      template?.replaceWith(template.content);
       journey = stage.querySelector<HTMLElement>('section.journey')!;
+      stageNotice(journey);
       const controls = journey.querySelector<HTMLElement>('.mode')!;
+      journey.querySelector('[data-opening-graphic]')!.addEventListener('click', () => {
+        const graphicButton = controls.querySelector<HTMLButtonElement>('[data-view="graphic"]')!;
+        graphicButton.click();
+        setTimeout(() => graphicButton.focus(), 0);
+      });
       controls.addEventListener('click', event => {
         if ((event.target as Element).closest('[data-text-toggle]')) {
           textVisible = !textVisible;
@@ -84,7 +92,7 @@ function show() {
         if (['Enter', 'Space'].includes((event as KeyboardEvent).code)) event.stopPropagation();
       });
       new MutationObserver(syncControls).observe(journey, { attributes: true, attributeFilter: ['data-stage', 'data-mode'] });
-      journey.dispatchEvent(new Event('stage:mounted', { bubbles: true }));
+      if (template) journey.dispatchEvent(new Event('stage:mounted', { bubbles: true }));
       void import('./journey-view').then(({ initJourney }) => {
         controller = initJourney(journey!, false);
         if (active === '3d') {
@@ -95,6 +103,7 @@ function show() {
     }
     scrollTo({ top: stageY, behavior: 'instant' });
     controller?.setActive(true);
+    if (journey) stageNotice(journey).setActive(true);
   }
   syncControls();
 }

@@ -33,25 +33,32 @@ import { DOLLY, makeDolly, type Frame } from '../lib/stage/dolly.ts';
 import { buildShell, type Slab } from '../lib/stage/shell.ts';
 import type { Built, BuiltSurface } from '../lib/stage/built.ts';
 import { createGeometrySource } from './stage-geometry.ts';
+import { budgetGltf, cloneStaticModel } from './stage-gltf';
+import { stagePrograms } from './stage-programs';
+import { settleRoom, withoutHiddenRooms } from './stage-matrices';
+import { stageTextures } from './stage-textures';
 import { loadInOrder, yieldToBrowser } from '../lib/stage/loading.ts';
 import { deliveryUrl } from '../lib/stage/delivery.ts';
 import { crowdSeats, crowdLoop, CROWD, type CrowdSheet } from '../lib/stage/crowd.ts';
 import { streetLights } from '../lib/stage/city.ts';
 import { boxUv, flatUv } from '../lib/stage/rig.ts';
 import { LM_SCALE, DROP_PROP, CONTEXT_PROP, pieceIsLive, placementIsLive, parseBakedName } from '../lib/stage/bake.ts';
+import { createTraffic } from './stage-traffic.ts';
+import { batchSeating } from '../lib/stage/seating.ts';
 import { flightAt, phoneAt, FLIGHT, PHONE, DEGREE, COFFEE } from '../lib/stage/flight.ts';
 import { FLIGHT_MAP } from '../lib/stage/flight-map.ts';
 import { createPhone } from './stage-phone.ts';
 import { createWeather } from './stage-weather.ts';
-import { mat as matSpec, type Mat } from '../lib/stage/materials.ts';
+import { mat as matSpec, SCAN_FINISH, type Mat } from '../lib/stage/materials.ts';
 import { asset, assetUrl } from '../lib/stage/assets.ts';
 import { stageProgress, STAGE_SPAN, LAST_SPAN, CARD_SPAN, TOUR_GAIN, chapterStart, ch, approach } from '../lib/stage/shot.ts';
 import { createRoam, type Roam } from './stage-roam.ts';
 import { THINGS, type Thing } from '../data/things.ts';
 import { MeshBVH, acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh'; // review only: the leak tool's rays (scripts/look/leaks.mjs)
 import { showSetBackdrops, type SetScoped } from '../lib/stage/lifecycle.ts';
-import { detailMap, fbm, type Kind } from '../lib/stage/surface.ts';
+import { detailMap, fbm, finishMap, type Finish, type Kind } from '../lib/stage/surface.ts';
 import { painters, loadImage, canvas2d, tourLive, SURFACE_PAINT, CITY_PAINT, SCREEN_PAINT, WINDOW_PAINT, BADGE_PAINT, CLOUD_PAINT, beanPaint, type Paint, type Images } from './stage-paint.ts';
+import { SLOW_STAGE, type StageSample } from './stage-notice';
 
 const D = Math.PI / 180;
 const DEBUG = typeof location !== 'undefined' && new URLSearchParams(location.search).has('debug');
@@ -70,7 +77,7 @@ const GRAIN = 128; // pixels per grain tile: a faint normal, never a texture you
 
 export type StageControls = (() => void) & { setActive(active: boolean): void };
 
-export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: number): StageControls {
+export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: number, observeFrame?: (sample: StageSample) => void): StageControls {
   let stopped = false, ready = false, active = true;
   const waiting: Array<() => void> = [];
   const waitActive = async () => {
@@ -78,38 +85,48 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     checkActive();
   };
   const status = root.querySelector<HTMLElement>('[data-load-status]');
-  const preparation = root.querySelector<HTMLElement>('.preparation');
-  let loadProgress = 0;
-  const report = (text: string, progress = loadProgress) => {
-    if (status) status.textContent = text;
-    loadProgress = Math.max(loadProgress, Math.min(1, progress));
-    preparation?.style.setProperty('--load-progress', String(loadProgress));
+  const meter = root.querySelector<HTMLElement>('[data-stage-progress]')!;
+  const percent = meter.querySelector<HTMLElement>('[data-stage-percent]')!;
+  // Each room is assembled, warmed and made solid. Count the environment,
+  // phone and first displayed frame separately. No timer advances the meter.
+  const totalSteps = 3 * SETS.length + 3;
+  let completed = 0;
+  const advance = () => {
+    if (stopped) return;
+    const value = Math.round(100 * ++completed / totalSteps);
+    meter.style.setProperty('--progress', String(value / 100));
+    meter.setAttribute('aria-valuenow', String(value));
+    percent.textContent = String(value);
   };
   const checkActive = () => { if (stopped) throw new Error('Scene preparation stopped'); };
-  let sliceStart = performance.now();
+  const PREPARE_BUDGET_MS = { opening: 32, resting: 32, moving: 4 };
+  const preparationBudget = () => !ready ? PREPARE_BUDGET_MS.opening
+    : cur !== target || performance.now() - lastScroll < SLOW_STAGE.scrollGapMs || roam?.active || held
+      ? PREPARE_BUDGET_MS.moving : PREPARE_BUDGET_MS.resting;
+  const preparationBatch = () => preparationBudget() === PREPARE_BUDGET_MS.moving ? 8 : 64;
+  let sliceStart = performance.now(), sliceYield: Promise<void> | undefined;
   const breathe = async () => {
     await waitActive();
-    if (performance.now() - sliceStart < 6) return;
-    await yieldToBrowser();
+    const budget = preparationBudget();
+    if (performance.now() - sliceStart < budget && !sliceYield) return;
+    // At rest/startup yield a task for input and the loader, without waiting for
+    // the next vsync. Moving frames alone get the small budget and a paint first.
+    await (sliceYield ??= (budget === PREPARE_BUDGET_MS.moving
+      ? new Promise<void>(resolve => requestAnimationFrame(() => { void yieldToBrowser().then(resolve); }))
+      : yieldToBrowser()).then(() => { sliceStart = performance.now(); sliceYield = undefined; }));
     await waitActive();
-    sliceStart = performance.now();
   };
   const renderer = new WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-  // Preparation (including the handset) resumes before drawing its warmed shaders.
-  const compileAsync = renderer.compileAsync.bind(renderer);
-  renderer.compileAsync = async (...args) => {
-    await waitActive();
-    const result = await compileAsync(...args);
-    await waitActive();
-    return result;
-  };
+  // Three's info logs are diagnostics, not part of shader generation or output.
+  renderer.debug.checkShaderErrors = !import.meta.env.PROD || DEBUG;
+  const programs = stagePrograms(renderer, waitActive);
   let geometrySource = createGeometrySource(), geometryGone = false; // the worker goes once the world is in; a thing picked up later brings a new one
   // two tiers: a phone (coarse pointer, few cores) gets half-resolution occlusion and plain
-  // shadows; everything else gets the full pipeline. The pacer below still drops things if it stutters
+  // shadows; everything else gets the full pipeline. Slow devices can choose the graphic view.
   const tierParam = new URLSearchParams(location.search).get('tier'); // review only: ?tier=0|1 forces one
   const tier = tierParam !== null ? Number(tierParam) : matchMedia('(pointer: coarse)').matches || (navigator.hardwareConcurrency ?? 4) <= 4 ? 0 : 1;
   const dprCap = Math.min(devicePixelRatio, 1.25);
-  let dpr = dprCap;
+  const dpr = dprCap;
   renderer.setPixelRatio(dpr);
   renderer.outputColorSpace = SRGBColorSpace;
   // Khronos neutral: the designed colours come through as designed, the sky stays blue, nothing
@@ -121,6 +138,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   renderer.localClippingEnabled = true; // the whale goes up course by course (Placement.rise)
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const scene = new Scene();
+  scene.matrixAutoUpdate = false; // this identity root never moves or forces every room dirty
   const fog = new Fog(new Color('#EFE3D0'), 12, 60);
   scene.fog = fog;
   const camera = new PerspectiveCamera(50, 1, 0.05, 2600); // the city outside the condo is a kilometre away
@@ -165,7 +183,24 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
 
   // ---- light made in code: a soft studio room for indoors, a clear sky for outdoors
   const pmrem = new PMREMGenerator(renderer);
-  const studioEnv = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  const openingClear = renderer.getClearColor(new Color()), openingAlpha = renderer.getClearAlpha();
+  let pmremQueue: Promise<unknown> = Promise.resolve();
+  const makeEnvironment = (make: () => WebGLRenderTarget): Promise<WebGLRenderTarget> => {
+    // PMREM owns shared scratch targets/materials. Keep one job across the link
+    // wait, while room downloads and CPU preparation continue independently.
+    const job = pmremQueue.then(async () => {
+      await breathe();
+      const blank = programs.collect(make);
+      try { await programs.wait(); } finally { blank.dispose(); }
+      await breathe();
+      const result = make();
+      await breathe();
+      return result;
+    });
+    pmremQueue = job.catch(() => {});
+    return job;
+  };
+  let studioEnv: Texture;
   // the sky is a designed gradient, deep blue overhead to a pale haze at the horizon, and the
   // ground half is the pale warm of the pavers, so the environment lights the plaza the same way
   const skyGeo = new SphereGeometry(2400, 32, 24); // inside the camera far plane; the North Shore stands 1.7 km off at its scale
@@ -182,9 +217,8 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   skyGeo.setAttribute('color', new Float32BufferAttribute(col, 3));
   const sky = new Mesh(skyGeo, new MeshBasicMaterial({ vertexColors: true, side: BackSide, fog: false }));
   const skyScene = new Scene();
-  skyScene.add(sky);
-  const skyEnv = pmrem.fromScene(skyScene, 0, 0.1, 3000).texture;
-  skyScene.remove(sky);
+  skyScene.add(sky.clone()); // keep the original visible, origin-centred sky for deferred PMREM
+  let skyEnv: Texture;
   sky.visible = false;
   sky.name = 'b|sky|mat:sky|sky';
   scene.add(sky);
@@ -228,15 +262,18 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   const gltf = new GLTFLoader(loadingManager);
   MeshoptDecoder.useWorkers(2);
   gltf.setMeshoptDecoder(MeshoptDecoder);
+  budgetGltf(gltf, breathe);
   interface Loaded { scene: Group; animations: AnimationClip[] }
   const modelCache = new Map<string, Promise<Loaded>>();
   const loadModel = (id: string): Promise<Loaded> => {
     let p = modelCache.get(id);
     if (!p) {
       const skin = asset(id).skin;
-      p = gltf.loadAsync(assetUrl(asset(id))).then((g) => {
-        g.scene.traverse((o) => {
-          if (!(o instanceof Mesh)) return;
+      p = gltf.loadAsync(assetUrl(asset(id))).then(async (g) => {
+        const meshes: Mesh[] = [];
+        g.scene.traverse(o => { if (o instanceof Mesh) meshes.push(o); });
+        for (const o of meshes) {
+          await breathe();
           o.castShadow = true;
           o.receiveShadow = true;
           for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
@@ -254,7 +291,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
               }
             }
           }
-        });
+        }
         return { scene: g.scene, animations: g.animations };
       });
       modelCache.set(id, p);
@@ -320,6 +357,20 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     }
     return t;
   };
+  const finishes = new Map<Finish, { map: CanvasTexture; mean: number }>();
+  const finishSurface = (m: MeshStandardMaterial, finish: Finish, repeat: number) => {
+    if (EXPORTING || m.map) return;
+    let source = finishes.get(finish);
+    if (!source) {
+      const n = finish === 'wood' ? 256 : GRAIN;
+      const { pixels, mean } = finishMap(finish, n);
+      source = { map: pixelTex(pixels, n), mean };
+      finishes.set(finish, source);
+    }
+    m.map = source.map.clone();
+    m.map.repeat.setScalar(repeat);
+    m.color.multiplyScalar(1 / source.mean);
+  };
   // roughness wanders across a plain surface: a low noise, its floor set by `vary`, so nothing reads as one flat sheet of plastic
   const wanders = new Map<number, CanvasTexture>();
   const wanderFor = (vary: number): CanvasTexture => {
@@ -335,16 +386,18 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     return t;
   };
   // scanned surfaces from assets.ts: loaded once, cloned per material for its own repeat
-  const texLoader = new TextureLoader(loadingManager);
+  const texLoader = stageTextures(loadingManager);
   const scans = new Map<string, Texture>();
-  const scanning: Promise<void>[] = []; // the bake export waits for these
+  const scanning = new WeakMap<Texture['source'], Promise<void>>();
+  const materialLoads = new Map<string, Promise<void>>();
   const scanFor = (id: string, map: 'diff' | 'nor' | 'arm'): Texture => {
     const key = `${id}_${map}`;
     let t = scans.get(key);
     if (!t) {
       let done = () => {};
-      scanning.push(new Promise<void>((r) => { done = r; }));
+      const loaded = new Promise<void>((r) => { done = r; });
       t = texLoader.load(`${assetUrl(asset(id))}_${map}.webp`, () => { done(); kick(); }, undefined, () => done());
+      scanning.set(t.source, loaded); // texture clones share their source, not a global barrier
       t.wrapS = t.wrapT = RepeatWrapping;
       t.anisotropy = maxAniso;
       if (map === 'diff') t.colorSpace = SRGBColorSpace;
@@ -352,8 +405,11 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     }
     return t;
   };
-  for (const name of ['vancouver', 'toronto', 'halifax'] as SkyName[]) {
-    scanning.push(texLoader.loadAsync(`/assets/stage/sky/${name}.webp`).then(async (t) => {
+  const skyLoads = new Map<SkyName, Promise<void>>();
+  const loadSky = (name: SkyName): Promise<void> => {
+    let loading = skyLoads.get(name);
+    if (loading) return loading;
+    loading = texLoader.loadAsync(`/assets/stage/sky/${name}.webp`).then(async (t) => {
       await waitActive();
       t.colorSpace = SRGBColorSpace; t.wrapS = RepeatWrapping; t.wrapT = ClampToEdgeWrapping; t.minFilter = LinearFilter; t.generateMipmaps = false;
       skyMaps[name] = t;
@@ -363,10 +419,14 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       u.lookA.value.set(...SKY_LOOK[name]); u.lookB.value.set(...SKY_LOOK[name]);
       const own = new Scene();
       own.add(new Mesh(new SphereGeometry(100, 32, 16), new ShaderMaterial({ uniforms: u, vertexShader: domeVertex, fragmentShader: domeFragment, side: BackSide, depthWrite: false })));
-      skyEnvs[name] = pmrem.fromScene(own, 0, 0.1, 500);
+      await breathe();
+      skyEnvs[name] = await makeEnvironment(() => pmrem.fromScene(own, 0, 0.1, 500));
+      await breathe();
       kick();
-    }));
-  }
+    });
+    skyLoads.set(name, loading);
+    return loading;
+  };
   const surfacePaint = new Map<string, CanvasTexture>();
   const mats = new Map<string, MeshStandardMaterial>();
   /**
@@ -430,7 +490,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     if (name.startsWith('flightMap')) {
       const tile = FLIGHT_MAP.tiles[Number(name.slice('flightMap'.length))], material = m;
       material.toneMapped = false;
-      scanning.push(texLoader.loadAsync(`/assets/stage/halifax-map/${tile.name}.webp`).then(async (texture) => {
+      materialLoads.set(name, texLoader.loadAsync(`/assets/stage/halifax-map/${tile.name}.webp`).then(async (texture) => {
         await waitActive();
         texture.colorSpace = SRGBColorSpace;
         texture.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
@@ -455,11 +515,13 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
           gl_FragColor.rgb = mix(gl_FragColor.rgb * vec3(1.06, 0.98, 0.84), vec3(0.69, 0.54, 0.36), horizon * 0.26);`);
       };
       skyMaterial.customProgramCacheKey = () => 'flight-golden-sky';
-      scanning.push(texLoader.loadAsync('/assets/stage/flight-sky.webp').then(async (texture) => {
+      materialLoads.set(name, texLoader.loadAsync('/assets/stage/flight-sky.webp').then(async (texture) => {
         await waitActive();
         texture.colorSpace = SRGBColorSpace;
         skyMaterial.map = texture; skyMaterial.color.set('#FFFFFF'); skyMaterial.toneMapped = false; skyMaterial.needsUpdate = true;
-        flightEnvironment = pmrem.fromEquirectangular(texture);
+        await breathe();
+        flightEnvironment = await makeEnvironment(() => pmrem.fromEquirectangular(texture));
+        await breathe();
         if (curSet === 5) scene.environment = flightEnvironment.texture;
         kick();
       }));
@@ -481,8 +543,11 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       m.normalScale.set(s.amp ?? 0.25, s.amp ?? 0.25);
     }
     if (!s.tex && !s.unlit && (s.vary ?? 0.2) > 0) m.roughnessMap = tiled(wanderFor(s.vary ?? 0.2));
+    const finish = s.finish ?? (s.tex && SCAN_FINISH[s.tex]);
+    if (finish && !s.unlit) finishSurface(m, finish, 1 / (finish === 'plaster' ? 0.75 : s.tile));
     if (s.layer) { m.polygonOffset = true; m.polygonOffsetFactor = -s.layer; m.polygonOffsetUnits = -s.layer * 3; } // the flat layers of the city keep their order a kilometre off
     if (SNOWED.has(name)) snowCover(m, name);
+    m.userData.stageMaterial = name;
     mats.set(name, m);
     return m;
   };
@@ -731,7 +796,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   // ---- live things
   const live = {
     fans: [] as Object3D[],
-    doors: [] as Array<{ obj: Object3D; from: number; to: number; base: number; shut?: [number, number]; oneWay?: true; open: number; sides: [number, number]; gate: number }>, // leaves that swing open with the stage progress, and some shut again behind him; `open` is how far, this frame; `sides` the sets it joins, `gate` 0 while the room past it is not yet in
+    doors: [] as Array<{ obj: Object3D; from: number; to: number; base: number; shut?: [number, number]; oneWay?: true; open: number; sides: [number, number] }>, // open is the swing this frame, sides are the sets it joins
     curtains: [] as MeshStandardMaterial[],
     water: [] as MeshStandardMaterial[],
     crowd: [] as Array<{ mat: MeshStandardMaterial; base: number }>, // the rows of the crowd: their two frames alternate while the hall is on
@@ -773,6 +838,18 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
 
   // ---- the sets
   const groups: Group[] = SETS.map((S, i) => { const g = new Group(); g.position.set(...toWorld(i, S.at ?? [0, 0, 0])); g.rotation.y = yawOf(i); return g; }); // a set written about its own origin stands where `at` and the world (world.ts) put it, for good
+  const owners = new WeakMap<Object3D, Group>();
+  const materialsIn = new WeakMap<Material, Set<Group>>();
+  const ownObjects = (root: Object3D, set: number) => root.traverse(o => {
+    owners.set(o, groups[set]);
+    if (o instanceof Mesh) for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      let mine = materialsIn.get(m);
+      if (!mine) { mine = new Set(); materialsIn.set(m, mine); }
+      mine.add(groups[set]);
+    }
+  });
+  const visibleOwner = (o: Object3D) => { const g = owners.get(o); return !g || (g.parent === scene && g.visible); };
+  const visibleMaterial = (m: Material) => { const mine = materialsIn.get(m); return !mine || [...mine].some(g => g.parent === scene && g.visible); };
   const hot: Placed[] = [];
 
   /** The street lights of downtown: a soft warm point every 28 m along every road, additive, no fog (the city is outside it). */
@@ -866,8 +943,8 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     };
     return { mesh, crush };
   };
-  const buildHeldLaptop = (parts: Built[]) => {
-    const obj = placeBuilt('laptopTour', { build: 'laptopTour', at: [0, 0, 0], live: 'screen' }, false, parts);
+  const buildHeldLaptop = async (parts: Built[]) => {
+    const obj = await placeBuilt('laptopTour', { build: 'laptopTour', at: [0, 0, 0], live: 'screen' }, false, parts);
     obj.traverse((o) => { if (o instanceof Mesh) { o.castShadow = false; o.receiveShadow = false; } });
     obj.position.set(0.25, -0.25, -0.66); // carried on the right arm, open, the screen turned to him: in the lower right of the frame, the walk's middle clear
     obj.rotation.set(0.42, -0.24, -0.04);
@@ -875,10 +952,11 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     obj.traverse((o) => { if (o instanceof Mesh && o.name.includes('paint:screenTour')) { tourScreen = o; (o.material as MeshBasicMaterial).map = tourTex; (o.material as MeshBasicMaterial).needsUpdate = true; } });
     heldLaptop.add(obj);
   };
-  const placeBuilt = (name: string, p: Placement, baked: boolean, part: Built[]): Object3D => {
+  const placeBuilt = async (name: string, p: Placement, baked: boolean, part: Built[]): Promise<Object3D> => {
     const g = new Group();
     g.name = name;
     for (const piece of part) {
+      await breathe();
       const key = 'mat' in piece.surface ? `mat:${piece.surface.mat}` : `paint:${piece.surface.paint}`;
       if (baked && !DROP_PROP.has(name) && !CONTEXT_PROP.has(name) && !pieceIsLive(key, p.live ?? '')) continue; // the rest of the prop is in the baked set
       const material = builtMaterial(piece.surface, p.live);
@@ -887,6 +965,10 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       mesh.name = `b|${name}|${'mat' in piece.surface ? `mat:${piece.surface.mat}` : `paint:${piece.surface.paint}`}|${p.live ?? ''}`;
       mesh.castShadow = (p.shadow ?? piece.pos.length < 20000) && !('mat' in piece.surface && piece.surface.mat === 'snowForm');
       mesh.receiveShadow = true;
+      if (key === 'mat:modelTrim') {
+        mesh.castShadow = false;
+        mesh.raycast = () => {};
+      }
       if ('paint' in piece.surface && piece.surface.paint === 'leafSprig') { mesh.customDepthMaterial = leafDepth(); mesh.castShadow = true; }
       if ('paint' in piece.surface && piece.surface.paint === 'leafLitter') mesh.castShadow = false;
       if (p.live === 'curtain' && 'mat' in piece.surface && piece.surface.mat === 'curtain') {
@@ -940,7 +1022,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
         g.add(fill);
       }
     }
-    if (p.live === 'door' && p.door) live.doors.push({ obj: g, from: p.door[0], to: p.door[1], base: (p.rot?.[1] ?? 0) * D, shut: p.shut, oneWay: p.oneWay, open: 0, sides: doorSides(p.door[0], p.door[1]), gate: 0 });
+    if (p.live === 'door' && p.door) live.doors.push({ obj: g, from: p.door[0], to: p.door[1], base: (p.rot?.[1] ?? 0) * D, shut: p.shut, oneWay: p.oneWay, open: 0, sides: doorSides(p.door[0], p.door[1]) });
     if (p.drop) live.drops.push({ obj: g, from: p.drop[0], to: p.drop[1], by: p.drop[2], base: p.at[1] });
     if (name === 'downlight' && p.live === 'downlight' && !baked) {
       const light = new PointLight('#FFF0DC', 28, 14, 1.6); // a recessed can six metres up: a pool on the tier below
@@ -1057,7 +1139,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       obj = new Group();
       addScreen(obj, p, p.live === 'tv' ? videoTex : paintTex(p.screen ?? 'screen', p.screen ? 0 : 1), true);
     } else if (p.model) {
-      obj = (await loadModel(p.model)).scene.clone();
+      obj = await cloneStaticModel((await loadModel(p.model)).scene, breathe);
       obj.traverse((o) => { if (o instanceof Mesh) o.name = `m|${p.model}|${o.name}|${p.live ?? ''}`; });
       if (p.live === 'fan') live.fans.push(obj);
       if (p.live === 'pendant' && !baked) {
@@ -1075,12 +1157,15 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     } else {
       const parts = await geometrySource.load(p.build!, baked, p.live ?? '');
       checkActive();
-      obj = placeBuilt(p.build!, p, baked, parts);
+      obj = await placeBuilt(p.build!, p, baked, parts);
     }
     obj.position.set(...p.at);
     if (p.live === 'flight') obj.name = p.build ?? 'flightTree';
     if (p.rot) obj.rotation.set(p.rot[0] * D, p.rot[1] * D, p.rot[2] * D);
     if (p.scale !== undefined) typeof p.scale === 'number' ? obj.scale.setScalar(p.scale) : obj.scale.set(...p.scale);
+    if (set === 1 && p.build === 'neighbourHouse' && !baked) {
+      live.backdrops.push({ root: obj, sets: [1, 2] });
+    }
     if (p.live === 'city' || p.live === 'sky' || p.live === 'flight') {
       const sets = p.live === 'sky' ? [Math.max(0, set - 1), set] : [set];
       obj.visible = sets.includes(curSet);
@@ -1113,6 +1198,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       live.rises.push({ obj, plane, from: p.rise[0], to: p.rise[1], course: p.rise[2], y0: box.min.y, y1: box.max.y });
     }
     if (p.thing) hot.push({ root: obj, p, set, meshes: [] });
+    ownObjects(obj, set);
     if (DEBUG) {
       obj.updateWorldMatrix(true, true);
       const b = new Box3().setFromObject(obj);
@@ -1124,9 +1210,9 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   const loadBaked = async (i: number): Promise<void> => {
     const S = SETS[i];
     // the map and the mesh together: a baked room shown before its lightmap arrives draws black (its direct light is off by design)
-    const [lightmap, g, env] = await Promise.all([texLoader.loadAsync(`/assets/stage/baked/set${i}_lm.webp`), gltf.loadAsync(`/assets/stage/baked/set${i}.glb`),
+    const [lightmap, g, env] = await Promise.all([texLoader.loadAsync(`/assets/stage/baked/set${i}_lm.webp`, false), gltf.loadAsync(`/assets/stage/baked/set${i}.glb`),
       S.bakedEnvironment ? texLoader.loadAsync(`/assets/stage/baked/set${i}_env.webp`) : undefined]);
-    const lm: Texture<HTMLImageElement | HTMLCanvasElement> = lightmap;
+    const lm: Texture<HTMLImageElement | HTMLCanvasElement | ImageBitmap> = lightmap;
     await waitActive();
     // The phone tier does not need desktop-size room lightmaps resident in GPU memory.
     if (!tier && Math.max(lm.image.width, lm.image.height) > 1024) {
@@ -1138,18 +1224,24 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     }
     if (env) {
       env.colorSpace = SRGBColorSpace;
-      roomEnvironments.set(i, pmrem.fromEquirectangular(env)); // radiance / LM_SCALE: enter() multiplies back
+      await breathe();
+      roomEnvironments.set(i, await makeEnvironment(() => pmrem.fromEquirectangular(env))); // radiance / LM_SCALE: enter() multiplies back
+      await breathe();
       env.dispose();
       if (curSet === i) scene.environment = roomEnvironments.get(i)!.texture;
     }
     lm.flipY = false;
     lm.channel = 1;
     lm.colorSpace = SRGBColorSpace;
+    if (i === 5 || i === 6) batchSeating(g.scene);
     const meshes: Mesh[] = [];
     g.scene.traverse((o) => { if (o instanceof Mesh) meshes.push(o); });
     for (const o of meshes) {
       const from = o.material as Material;
       const info = parseBakedName(from.name);
+      // Delhi's ground reaches below the Toronto window when both rooms are
+      // loaded. It belongs to the view outside the bedroom and lab only.
+      if (i === 1 && info?.prop === 'neighbourHouse') live.backdrops.push({ root: o, sets: [1, 2] });
       let m: Material = from;
       if (info && info.kind !== 'm') {
         // a built piece or the shell: the designed material, as the runtime would have made it
@@ -1157,6 +1249,12 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
         m = builtMaterial(surface, (info.live || undefined) as Live | undefined).clone();
       }
       if (m instanceof MeshStandardMaterial) {
+        if (info?.prop === 'bed_double' && info.surface !== 'BedPlastic') {
+          // The original scan has an oversized, double-strength wrinkle normal and no cotton grain.
+          m.normalScale.setScalar(0.31);
+          m.roughness = 0.91;
+          finishSurface(m, 'cloth', 12);
+        }
         bakedLighting(m, lm);
         if (info?.kind === 'm') { m.envMapIntensity = Math.min(m.envMapIntensity, 0.6); if (m.map) m.map.anisotropy = maxAniso; }
       }
@@ -1168,28 +1266,34 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     }
     // a captioned or pick-up placement keeps its meshes from the bake: those of its name whose bounds lie within 0.3 m of its place (the
     // pieces come back as separate meshes, `b|<build>|...` or `m|<model>|...`); until now a captioned baked prop had an empty root and hover missed it
-    const boxes = meshes.map((o) => new Box3().setFromObject(o)), at = new Vector3();
+    const boxes: Box3[] = [], at = new Vector3();
+    for (const o of meshes) { boxes.push(new Box3().setFromObject(o)); await breathe(); }
     const byProp = new Map<string, Placement[]>();
     for (const p of S.props) { const k = p.build ?? p.model; if (k) byProp.set(k, [...(byProp.get(k) ?? []), p]); }
-    const claim = (h: Placed) => {
+    const claim = async (h: Placed) => {
       const prop = h.p.build ?? h.p.model, kin = byProp.get(prop ?? '') ?? [];
-      meshes.forEach((o, k) => {
+      for (const [k, o] of meshes.entries()) {
+        await breathe();
         const info = parseBakedName(o.name);
-        if (!info || info.prop !== prop) return;
+        if (!info || info.prop !== prop) continue;
         // the placement of this build the mesh stands nearest (two rows of figures stand 0.23 m apart): this one, within reach
         let best: Placement | undefined, bd = Infinity;
         for (const p of kin) { const d = boxes[k].distanceToPoint(at.set(...p.at)); if (d < bd) { bd = d; best = p; } }
-        if (best === h.p && bd <= 0.3) { h.meshes.push(o); o.raycast = acceleratedRaycast; (o.geometry as BufferGeometry & { boundsTree?: MeshBVH }).boundsTree ??= new MeshBVH(o.geometry); } // picked by a ray every pointer move: a tree on each
-      });
+        if (best === h.p && bd <= 0.3) {
+          h.meshes.push(o); o.raycast = acceleratedRaycast;
+          o.geometry.boundsTree ??= await geometrySource.boundsTree(o.geometry);
+        }
+      }
     };
     groups[i].add(g.scene);
+    ownObjects(g.scene, i);
     // every built prop is offered: its live pieces (painted faces, glass, cloth) are built, the rest was baked; models only when live
     await placeProps(S.props.filter((p) => p.build || placementIsLive(p)), i, true);
     for (const p of S.props) {
       if (!p.thing) continue;
       let h = hot.find((x) => x.p === p);
       if (!h) { const root = new Group(); root.position.set(...p.at); groups[i].add(root); h = { root, p, set: i, meshes: [] }; hot.push(h); } // a model that is all in the bake: a marker at its place
-      claim(h);
+      await claim(h);
     }
   };
 
@@ -1296,16 +1400,30 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     live.backdrops.push({ root: mesh, sets: [set] });
   };
 
+  const dependencies = SETS.map(() => new Set<Promise<void>>());
+  const waitForMaterials = async (i: number) => {
+    const own = dependencies[i];
+    groups[i].traverse(o => {
+      if (!(o instanceof Mesh)) return;
+      for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
+        const loading = materialLoads.get(material.userData.stageMaterial);
+        if (loading) own.add(loading);
+        for (const value of Object.values(material)) if (value instanceof Texture) {
+          const loading = scanning.get(value.source);
+          if (loading) own.add(loading);
+        }
+      }
+    });
+    await Promise.all(own);
+  };
   const loadSet = async (i: number): Promise<void> => {
     const S = SETS[i];
+    await prepareRoomAssets(i);
     if (S.baked && exportSet !== i && !LIVE_ALL) {
       await loadBaked(i);
       if (S.id === 'convocation') await buildCrowd(i);
       if (SKYLINES[S.id]) await buildSkyline(i);
-      await Promise.all(scanning); // cloned surface maps must have pixels before this group can render
-      groups[i].visible = curSet < 0 || Math.abs(i - curSet) <= 1;
-      scene.add(groups[i]);
-      kick();
+      await waitForMaterials(i);
       return;
     }
     if (S.shell) {
@@ -1323,11 +1441,8 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     await placeProps(S.props, i);
     if (S.id === 'convocation' && exportSet !== i) await buildCrowd(i); // never in the bake: it is drawn, not lit
     if (SKYLINES[S.id] && exportSet !== i) await buildSkyline(i);
-    await Promise.all(scanning);
-    groups[i].visible = curSet < 0 || Math.abs(i - curSet) <= 1;
-    scene.add(groups[i]);
-    kick();
-    if (exportSet === i) await exportForBake(i);
+    await waitForMaterials(i);
+    if (exportSet === i) { scene.add(groups[i]); await exportForBake(i); }
   };
 
   // ---- bake pipeline: ?export=<set> hands the set's geometry and lights to scripts/stage-export.mjs,
@@ -1335,7 +1450,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   const exportSet = Number(new URLSearchParams(location.search).get('export') ?? 'NaN');
   const exportForBake = async (i: number) => {
     const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
-    await Promise.all(scanning);
+    await waitForMaterials(i);
     if (DEBUG) {
       groups[i].traverse((o) => {
         if (!(o instanceof Mesh)) return;
@@ -1401,7 +1516,9 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   // the occlusion pass draws the scene itself; the plain pass only steps in when it is switched off
   const plain = new RenderPass(scene, camera);
   composer.addPass(plain);
-  const ao = new N8AOPass(scene, camera, 1, 1);
+  const ao = new N8AOPass(scene, camera, 1, 1) as N8AOPass & { renderTransparency(renderer: WebGLRenderer): void };
+  const transparency = ao.renderTransparency.bind(ao);
+  ao.renderTransparency = (renderer: WebGLRenderer) => withoutHiddenRooms(scene, groups, () => transparency(renderer));
   Object.assign(ao.configuration, {
     aoRadius: 0.55, distanceFalloff: 0.6, intensity: 2.6, aoSamples: tier ? 16 : 8, denoiseSamples: tier ? 8 : 4, denoiseRadius: 10,
     halfRes: !tier, gammaCorrection: false, screenSpaceRadius: false,
@@ -1425,21 +1542,58 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   if (bloom) bloom.enabled = !off.has('bloom');
   vignette.enabled = !off.has('vignette');
   smaa.enabled = !off.has('smaa');
-  const diagnostics = { yFor, renderer, composer, ao, bloom, scene, camera, groups, Raycaster, Ray, Vector3, Box3, BufferGeometry, BufferAttribute, bvh: { MeshBVH, acceleratedRaycast, computeBoundsTree, disposeBoundsTree }, readyMs: 0, allMs: 0, loaded: 0, total: SETS.length, q: 0, doors: live.doors, hold: () => holdAt, held: () => held, things: () => hot.filter((h) => h.p.thing), near: () => nearestThing() };
+  const diagnostics = { yFor, renderer, composer, ao, bloom, scene, camera, groups, Raycaster, Ray, Vector3, Box3, BufferGeometry, BufferAttribute, bvh: { MeshBVH, acceleratedRaycast, computeBoundsTree, disposeBoundsTree }, readyMs: 0, allMs: 0, loaded: 0, total: SETS.length, q: 0, doors: live.doors, held: () => held, things: () => hot.filter((h) => h.p.thing), near: () => nearestThing() };
   if (AUDIT) (window as unknown as { __stage: unknown }).__stage = diagnostics;
 
-  // assets that arrive later repaint what uses them
-  const artwork = [
-    loadImage('/assets/scenes/jobs.jpg').then((i) => { images.jobs = i; repaint(['poster', 'jobsPoster']); }),
-    loadImage('/assets/story/cc.jpg').then((i) => { images.clan = i; repaint(['poster']); }),
-    loadImage('/assets/stage/bean-logo.png').then((i) => { images.bean = i; repaint(['beanSign', 'whiteboardBean', 'screenBeanPhone', 'screenProductHunt', 'beanPoster', 'boothFront', 'boothBack', 'boothMontreal', 'screenTour', 'signVancouver', 'signToronto', 'signMontreal', 'signHalifax', 'certificateInvestNS']); }),
-    ...(['websummit', 'elevate', 'volta', 'investns', 'producthunt', 'dalhousie'] as const).map((key) => loadImage(`/assets/stage/logos/${key}.png`).then((i) => { images[key] = i; repaint(['logo', 'signWebsummit', 'signElevate', 'signInvestns', 'signVolta', 'voltaLetters']); })),
-    loadImage('/assets/stage/logos/floqer.png').then((i) => { images.floqer = i; repaint(['floqer']); }),
-    ...([['elevatePhoto', 'elevate'], ['demodayPhoto', 'demoday']] as const).map(([key, file]) => loadImage(`/assets/stage/photos/${file}.jpg`).then((i) => { images[key] = i; repaint(['photo']); })),
-    ...([['tripAward', 'google-award'], ['tripSign', 'google-sign']] as const).map(([key, file]) => loadImage(`/assets/stage/photos/${file}.jpg`).then((i) => { images[key] = i; repaint(['trip']); })),
-    loadImage('/assets/stage/collect/slide.webp').then((i) => { images.collect = i; repaint(['screenCollect']); }),
-    document.fonts.load('700 40px "Product Sans"').then(() => repaint(['sign'])).catch(() => {}),
-  ];
+  // Paint only after its own source image is in. Shared images keep one promise.
+  const artwork: Partial<Record<keyof Images, string>> = {
+    jobs: '/assets/scenes/jobs.jpg', clan: '/assets/story/cc.jpg', bean: '/assets/stage/bean-logo.png',
+    tripAward: '/assets/stage/photos/google-award.jpg', tripSign: '/assets/stage/photos/google-sign.jpg',
+    elevatePhoto: '/assets/stage/photos/elevate.jpg', demodayPhoto: '/assets/stage/photos/demoday.jpg', collect: '/assets/stage/collect/slide.webp',
+    ...Object.fromEntries(['websummit', 'elevate', 'volta', 'investns', 'producthunt', 'dalhousie', 'floqer'].map(key => [key, `/assets/stage/logos/${key}.png`])),
+  };
+  const roomArtwork: Partial<Record<number, Array<keyof Images>>> = {
+    0: ['tripSign'], 1: ['jobs'], 2: ['clan'], 3: ['tripAward', 'tripSign'],
+    6: ['dalhousie'], 7: ['bean', 'producthunt'],
+    // All of the walk's signs live in set 8, including the later city signs.
+    8: ['bean', 'websummit', 'elevate', 'volta', 'investns', 'producthunt', 'elevatePhoto', 'demodayPhoto'],
+    10: ['bean', 'volta', 'collect', 'investns'], 11: ['dalhousie'], 12: ['floqer'],
+  };
+  const imageLoads = new Map<keyof Images, Promise<void>>();
+  const loadArtwork = (key: keyof Images) => {
+    let loaded = imageLoads.get(key);
+    if (!loaded) { loaded = loadImage(artwork[key]!).then(image => { images[key] = image; }); imageLoads.set(key, loaded); }
+    return loaded;
+  };
+  const prepareRoomAssets = async (i: number) => {
+    const own = dependencies[i];
+    for (const key of roomArtwork[i] ?? []) own.add(loadArtwork(key));
+    // airAt blends to the next sky before that city's set becomes current.
+    if (i === 8) { own.add(loadSky('vancouver')); own.add(loadSky('toronto')); }
+    if (i === 9 || i === 10) own.add(loadSky('halifax'));
+    if (i === 3) own.add(document.fonts.load('700 40px "Product Sans"').then(() => repaint(['sign'])).catch(() => {}));
+    await Promise.all(own);
+    if (i === 8) {
+      await buildMarks();
+      await buildHeldLaptop(await geometrySource.load('laptopTour'));
+    }
+    if (i === 10) {
+      const mug = await placeBuilt('paperCup', { build: 'paperCup', at: [0, 0, 0] }, false, await geometrySource.load('paperCup'));
+      mug.scale.setScalar(0.82);
+      mug.traverse(o => { if (o instanceof Mesh) { o.castShadow = false; o.receiveShadow = false; } });
+      heldCoffee.add(mug);
+    }
+    if (i === 11) {
+      degreeSheet = makeDegree(); heldDegree.add(degreeSheet.mesh);
+      await breathe();
+      const ball = makeDegree(); ball.crush(1, 0); thrownBall = ball.mesh; thrownBall.visible = false; scene.add(thrownBall);
+      const f = dolly(DEGREE.thrown[0]), eye = new PerspectiveCamera();
+      eye.position.set(...f.cam); eye.lookAt(new Vector3(...f.look)); eye.updateMatrixWorld();
+      release.set(0.12, -0.18, -0.46).applyMatrix4(eye.matrixWorld);
+      crowdFrames = [paintTex('crowd', 0), paintTex('crowd', 1)];
+      await breathe();
+    }
+  };
 
   /**
    * The numbers on the paving (walk.ts MARKS): each a panel of lettering lying on the walk's own line, 2.6 m across and
@@ -1483,8 +1637,9 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     k.text = text;
     k.tex.needsUpdate = true;
   };
-  const buildMarks = () => {
+  const buildMarks = async () => {
     for (const m of MARKS) {
+      await breathe();
       const c = m.device ? canvas2d(1024, 1600) : canvas2d(512, 800), tex = new CanvasTexture(c), night = m.city === 'halifax'; // an honour is painted once, and finely
       tex.colorSpace = SRGBColorSpace; tex.anisotropy = maxAniso;
       const lies = { map: tex, transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -12 };
@@ -1508,23 +1663,9 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   let walkAir: Air | undefined; // the air of the walk while the frame is on it
   let homeNight = false; // whether what is outside is the apartment's own night (on the stair, his door about to open)
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-  let raf = 0, idleTimer = 0, visible = false, target = 0, cur = 0, vel = 0, lastT = 0, curSet = -1, shown = false;
+  let raf = 0, idleTimer = 0, visible = false, target = 0, cur = 0, vel = 0, lastT = 0, curSet = -1, lastScroll = -Infinity;
+  let activeInterval = false; // false after any deliberate idle spacing
   let roam: Roam | undefined, lastQ = 0; // the Walk mode (stage-roam.ts): while it is on, where he stands is the progress, not the scroll
-  // the world comes in behind him: the first two sets before the canvas shows, the rest in the story's order while he reads.
-  // `landed` is which sets are in; `held` the scroll he may reach, the jamb before the first set still to come, in cur's units
-  const landed: boolean[] = SETS.map(() => false);
-  let holdAt = Infinity;
-  /**
-   * Where he waits for set i: a step before the door into it begins to open, so the camera stands back from a shut leaf; with no
-   * door (a cut, the promenade's mist) the last station before the jamb, the last thing he looked at. The doors known are those
-   * of the sets in, and the door into a set hangs in the set before it.
-   */
-  const holdFor = (i: number): number => {
-    const doors = DOOR_SWINGS.filter((d) => d.sides[0] !== i && d.sides[1] === i);
-    if (doors.length) return Math.min(...doors.map((d) => d.from)) - 0.003;
-    const at = DOLLY.findIndex((k) => k.set === i);
-    return at <= 0 ? 0 : DOLLY[Math.max(0, at - 2)].q;
-  };
   /**
    * The sets a door joins: the one the scroll leaves as it starts to open, and the one it enters by the time it is open, or the
    * next set entered when that entry comes close behind the swing (the brick door: home). A door the scroll passes well before
@@ -1536,24 +1677,10 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     const next = DOLLY.find((k) => k.q > from && k.set !== a);
     return [a, !next ? (a + 1) % SETS.length : next.q - to < 0.03 ? next.set : a];
   };
-  /** Every door that swings, from the sets as written: where its swing begins and the sets it joins. Known before any set is in. */
-  const DOOR_SWINGS = SETS.flatMap((S) => S.props.filter((p) => p.live === 'door' && p.door).map((p) => ({ from: p.door![0], sides: doorSides(p.door![0], p.door![1]) })));
-  const passable = (sides: [number, number]): boolean => landed[sides[0]] && landed[sides[1]];
-  const land = (i: number) => {
-    landed[i] = true;
-    let next = 0;
-    while (next < SETS.length && landed[next]) next++;
-    holdAt = next >= SETS.length ? Infinity : (holdFor(next) * STAGE_SPAN) / (chapters - 1);
-    ghosts = undefined; // the set's own leaves, backdrops and movers are not solid: known again before its collider is built
-    roam?.landed(i);
-    if (AUDIT) diagnostics.loaded = landed.filter(Boolean).length;
-    kick();
-  };
-  const warmTarget = new WebGLRenderTarget(8, 8); // what warmSet draws into
-  let warming: Promise<void> = Promise.resolve(); // the landed sets warm one after another, behind the frames
+  const warmTarget = new WebGLRenderTarget(8, 8);
   const uploaded = new Set<Texture>(); // textures already on the GPU
   let roamY = -1, roamLayout: { tops: number[]; base: number } | undefined; // the cards' places, measured once while he walks: no layout is read in a walking frame
-  const kick = () => { if (active && !stopped && !raf) raf = requestAnimationFrame(tick); };
+  const kick = () => { if (ready && active && !stopped && !raf) raf = requestAnimationFrame(tick); };
 
   const applyTheme = () => {
     renderer.setClearColor(new Color(cssVar('--bg')));
@@ -1575,28 +1702,8 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   const ro = new ResizeObserver(fit);
   ro.observe(canvas);
 
-  // adaptive resolution, downwards only, and only when it actually buys something
-  let ema = 1 / 60, paced = 0, pacing = true, tried = 0;
-  const pace = (dt: number) => {
-    if (!pacing) return;
-    ema += (dt - ema) * 0.08;
-    if (++paced < 60) return;
-    paced = 0;
-    const apply = (next: number) => { dpr = next; renderer.setPixelRatio(dpr); composer.setPixelRatio(dpr); fit(); };
-    if (tried) {
-      if (ema > tried * 0.9) { apply(Math.min(dprCap, dpr + 0.25)); pacing = false; }
-      tried = 0;
-      return;
-    }
-    if (ema < 1 / 50) return;
-    // the occlusion goes to half resolution first, then off, before pixels are given up
-    if (ao.enabled && !ao.configuration.halfRes) { ao.configuration.halfRes = true; paced = -60; return; }
-    if (ao.enabled) { aoOn(false); paced = -60; return; }
-    if (bloom?.enabled) { bloom.enabled = false; paced = -60; return; }
-    if (dpr <= 1) return;
-    tried = ema;
-    apply(Math.max(1, dpr - 0.25));
-  };
+  // Keep the configured image quality. Intentional idle spacing is not a GPU
+  // measurement; sustained active slowness offers the graphic view instead.
 
   // Section progress in chapter units, read off the chapter articles themselves rather than assumed uniform: a chapter
   // is the scroll from one article's top to the next's, so a card given more room (the tour's first card) slows the
@@ -1642,7 +1749,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     // pops: the plaza's daylight shows through the lab's south door before the walk reaches it
     groups.forEach((g, k) => {
       const d = Math.min(Math.abs(k - i), groups.length - Math.abs(k - i));
-      g.visible = d <= 1 || (SETS[i].also ?? []).includes(k); // `also`: a set that keeps a farther one in view (the terrace, two doors long)
+      g.visible = g.parent === scene && (d <= 1 || (SETS[i].also ?? []).includes(k)); // `also`: a set that keeps a farther one in view (the terrace, two doors long)
     });
     const S = SETS[i];
     ao.configuration.intensity = S.baked ? 1.4 : 2.6; // the lightmap already holds the soft occlusion
@@ -1940,7 +2047,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     const p = h.p;
     let copy: Object3D;
     if (geometryGone) { geometrySource = createGeometrySource(); geometryGone = false; }
-    try { copy = p.build ? placeBuilt(p.build, p, false, await geometrySource.load(p.build, false, p.live ?? '')) : (await loadModel(p.model!)).scene.clone(); }
+    try { copy = p.build ? await placeBuilt(p.build, p, false, await geometrySource.load(p.build, false, p.live ?? '')) : (await loadModel(p.model!)).scene.clone(); }
     catch { if (held === H) { held = undefined; root.classList.remove('held'); } return; }
     await waitActive();
     if (held !== H) return; // put back before it was built
@@ -2043,10 +2150,10 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   const tick = (now: number) => {
     raf = 0;
     if (!active || !ready || stopped) return;
-    const dt = Math.min(0.05, (now - lastT) / 1000 || 0);
+    const intervalMs = now - lastT;
+    const dt = Math.min(0.05, intervalMs / 1000 || 0);
     lastT = now;
-    if (dt > 0) pace(dt);
-    const goal = Math.min(target, holdAt); // a set not yet in holds him at the jamb before it; the spring takes him on when it lands
+    const goal = target;
     if (reduce.matches) { cur = goal; vel = 0; }
     else {
       // a critically damped spring toward the scroll position: weight without wobble
@@ -2062,26 +2169,34 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       // walked: the frame is the scroll's at the place on the path nearest him, with his own eye; the page follows, so the story's cards come up as he reaches them
       mainFrame = heldFrame(roam.step(dt), dt);
       q = roam.q;
-      frame(mainFrame);
-      roamHud();
     } else {
       mainFrame = heldFrame(dolly(q), dt);
-      frame(mainFrame);
+    }
+    const flight = flightAt(q, reduce.matches);
+    flightWorld.position.set(0, -flight.altitude - flightRoll.position.y, flight.travel - FLIGHT.distance);
+    flightRoll.rotation.z = -flight.bank * D;
+    frame(mainFrame);
+    if (roam?.active) {
+      roamHud();
+      traffic?.update(visible && !document.hidden ? mainFrame : undefined);
     }
     lastQ = q;
     if (AUDIT) diagnostics.q = q;
+    observeFrame?.({ now, intervalMs,
+      scrolling: activeInterval && visible && !reduce.matches && !roam?.active && !held && now - lastScroll <= SLOW_STAGE.scrollGapMs });
     root.classList.toggle('phone-focus', phoneAt(q, reduce.matches).visible);
     if (!roam?.active) for (const d of live.doors) {
       const k = Math.min(1, Math.max(0, (q - d.from) / (d.to - d.from))), s = d.shut ? Math.min(1, Math.max(0, (q - d.shut[0]) / (d.shut[1] - d.shut[0]))) : 0;
-      d.gate = passable(d.sides) ? Math.min(1, d.gate + dt / 0.45) : 0; // a door onto a room not yet in stays shut; the room lands, and the leaf swings on from there
+      if (!visibleOwner(d.obj)) continue;
       const near = d.sides.includes(mainFrame.set) || d.sides.includes(mainFrame.from) || d.sides.includes(mainFrame.into) ? 1 : 0; // a leaf is drawn shut whenever he is in neither set it joins: through two doorways he would see into a set that is not drawn
-      d.open = k * k * (3 - 2 * k) * (1 - s * s * (3 - 2 * s)) * d.gate * d.gate * (3 - 2 * d.gate) * near;
+      d.open = k * k * (3 - 2 * k) * (1 - s * s * (3 - 2 * s)) * near;
       d.obj.rotation.y = d.base + (Math.PI / 2) * d.open;
     }
-    for (const d of live.drops) { const k = Math.min(1, Math.max(0, (q - d.from) / (d.to - d.from))); d.obj.position.y = d.base - d.by * k * k * (3 - 2 * k); }
+    for (const d of live.drops) { if (!visibleOwner(d.obj)) continue; const k = Math.min(1, Math.max(0, (q - d.from) / (d.to - d.from))); d.obj.position.y = d.base - d.by * k * k * (3 - 2 * k); }
     { // the walk's things: what arrives, what goes up, what moves, what lights
       const c = q * STAGE_SPAN, clock = reduce.matches ? 0 : now / 1000;
       for (const k of live.cues) {
+        if (!visibleOwner(k.obj)) continue;
         const cue = k.p.cue!, e = cueAt(c, cue), rest = 1 - e, at = k.p.at, base = typeof k.p.scale === 'number' ? k.p.scale : 1;
         k.obj.visible = e > 0.001;
         k.obj.position.set(at[0] + (cue.move?.[0] ?? 0) * rest, at[1] + (cue.move?.[1] ?? 0) * rest, at[2] + (cue.move?.[2] ?? 0) * rest);
@@ -2089,11 +2204,13 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
         if (cue.scale !== undefined) k.obj.scale.setScalar(base * (cue.scale + (1 - cue.scale) * e));
       }
       for (const r of live.rises) {
+        if (!visibleOwner(r.obj)) continue;
         const t = Math.min(1, Math.max(0, (c - r.from) / (r.to - r.from))), h = r.y1 - r.y0 + r.course;
         r.plane.constant = t >= 1 ? r.y1 + 1 : r.y0 + Math.floor((t * h) / r.course) * r.course;
         r.obj.visible = t > 0;
       }
       for (const m of live.movers) {
+        if (!visibleOwner(m.obj)) continue;
         const pose: Pose = m.kind === 'seaplane' ? seaplaneAt(c, clock) : m.kind === 'streetcar' ? streetcarAt(c) : ferryAt(c, clock);
         m.obj.visible = pose.on;
         m.obj.position.set(...pose.at);
@@ -2101,21 +2218,22 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       }
       // at Volta's door the harbour gives way to the city out of its glass; the building's front fills the frame then
       const view = voltaViewAt(c);
-      for (const v of live.indoor) if (view !== (v.mode === 'in')) v.obj.visible = false; else if (v.kind !== 'mover') v.obj.visible = v.kind === 'prop' || curSet === v.set; // a mover keeps its own; a backdrop shows with its set; a prop with its group
+      for (const v of live.indoor) { if (!visibleOwner(v.obj)) continue; if (view !== (v.mode === 'in')) v.obj.visible = false; else if (v.kind !== 'mover') v.obj.visible = v.kind === 'prop' || curSet === v.set; } // a mover keeps its own; a backdrop shows with its set; a prop with its group
       const year = onWalk(c) ? airAt(c) : undefined, lamps = year?.lamps ?? 0;
       seasonU.value = year?.season ?? 0;
       coverU.value = year?.cover ?? 0;
       fallU.value = Math.min(1, Math.max(0, (seasonU.value - 1.02) / 0.9));
       for (const l of live.lamps) {
+        if (!visibleMaterial(l.mat)) continue;
         const on = Math.min(1, Math.max(0, (lamps * 1.5 - l.rank * 0.09) / 0.2)), lit = on * on * (3 - 2 * on);
         l.mat.emissiveIntensity = 9 * lit;
         l.glow.opacity = 0.85 * lit;
         l.pool.opacity = 0.2 * lit;
         if (l.light) l.light.intensity = 17 * lit;
       }
-      for (const g of glowing) g.emissiveIntensity = 3.2 * Math.min(1, Math.max(0, (lamps - 0.12) / 0.6));
-      for (const g of signs) g.emissiveIntensity = 0.85 * Math.min(1, Math.max(0, (lamps - 0.12) / 0.6));
-      MARKS.forEach((m, i) => {
+      for (const g of glowing) if (visibleMaterial(g)) g.emissiveIntensity = 3.2 * Math.min(1, Math.max(0, (lamps - 0.12) / 0.6));
+      for (const g of signs) if (visibleMaterial(g)) g.emissiveIntensity = 0.85 * Math.min(1, Math.max(0, (lamps - 0.12) / 0.6));
+      if (groups[8].parent === scene && groups[8].visible) MARKS.forEach((m, i) => {
         const k = marks[i], at = markAt(c, m);
         if (!k) return;
         k.mesh.visible = at.shown > 0.002;
@@ -2125,9 +2243,6 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       weather.update(walkAir, clock, camera.position);
       domeU.drift.value = clock * 0.00022;
     }
-    const flight = flightAt(q, reduce.matches);
-    flightWorld.position.set(0, -flight.altitude - flightRoll.position.y, flight.travel - FLIGHT.distance);
-    flightRoll.rotation.z = -flight.bank * D; // a port bank lifts the horizon outside the left window
     veil.style.opacity = String(mainFrame.set === 5 ? 0.7 * flight.veil : 0); // the puffs on the track do most of it; the veil adds the glow
     const lap = laptopAt(q * STAGE_SPAN), page = lap.view;
     if (page !== tourPage) { tourFrom = tourPage; tourSwitched = now; tourPage = page; } // the laptop's page follows the city, the last page fading out over half a second: a cut on the screen read as a flash
@@ -2185,7 +2300,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       fanSpeed = Math.min(6, fanSpeed + dt * 2);
       for (const f of live.fans) f.rotation.y += dt * fanSpeed;
       timeU.value = t;
-      for (const m of live.water) m.normalMap?.offset.set(0.02 * t, 0.013 * t);
+      for (const m of live.water) if (visibleMaterial(m)) m.normalMap?.offset.set(0.02 * t, 0.013 * t);
     }
     if (tubeClock >= 0 && tubeClock < 0.7) {
       // the tube light catches: three flickers, then on
@@ -2193,9 +2308,11 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       const seq = [0, 1, 0.2, 1, 0.4, 1, 1];
       tubeOn = seq[Math.min(seq.length - 1, Math.floor((tubeClock / 0.7) * seq.length))];
     } else if (tubeClock >= 0.7) tubeOn = 1;
-    for (const tb of live.tubes) { tb.mat.emissiveIntensity = 4 * tubeOn; tb.light.intensity = 6 * tubeOn; }
+    for (const tb of live.tubes) { if (!visibleMaterial(tb.mat)) continue; tb.mat.emissiveIntensity = 4 * tubeOn; tb.light.intensity = 6 * tubeOn; }
     if (hovered && pointer) setHover(pick(pointer.x, pointer.y));
+    let capturedPhone = false;
     phone.update(q, (canvas.clientWidth || 1) / (canvas.clientHeight || 1), reduce.matches, (captureCamera, target) => {
+      capturedPhone = true;
       // The handset always shows the destination, with the same back-row camera and portrait crop.
       frame(dolly(PHONE.reveal));
       captureCamera.projectionMatrix.copy(camera.projectionMatrix);
@@ -2206,31 +2323,38 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       renderer.setRenderTarget(target); renderer.render(scene, captureCamera); renderer.setRenderTarget(previousTarget);
       groups.forEach((g, i) => { g.visible = visibility[i]; });
     });
-    frame(mainFrame);
+    if (capturedPhone) frame(mainFrame);
     // the 2020 room stands behind Google's door with the aircraft off its west door: the lawn and the aircraft would stand in
     // one another's way outside it, so each shows only while its own door is open, and the two doors are never open together
     if (mainFrame.set === 4) { groups[3].visible = (roomDoors().lawn?.open ?? 1) > 0.001; groups[5].visible = (roomDoors().bridge?.open ?? 0) > 0.001; }
     // Floqer is visible from the return passage and through its open door, then disappears from the apartment's window.
-    if (mainFrame.set === 0) groups[12].visible = landed[12] && (mainFrame.cam[0] > BRICK.x || (roomDoors().home?.open ?? 0) > 0.001);
+    if (mainFrame.set === 0) groups[12].visible = (mainFrame.cam[0] > BRICK.x || (roomDoors().home?.open ?? 0) > 0.001);
     if (held?.kind === 'hand' && held.ready) drawHand(); else composer.render(); // a thing in hand: the still behind it, the thing over it; the world is not drawn
     phone.render();
-    if (!shown) { shown = true; canvas.classList.add('on'); } // the first frame fades in over the page colour
     // scrolling renders every frame; at rest, the live things (fan, video, curtains, water) run at
     // thirty, which is what a laptop on battery can give all day
     const running = visible && !still;
-    if (cur !== Math.min(target, holdAt) || roam?.active || held) raf = requestAnimationFrame(tick);
-    else if (running) { raf = -1; idleTimer = window.setTimeout(() => { raf = 0; kick(); }, 33); }
+    activeInterval = cur !== target || !!roam?.active || !!held;
+    // A new pickup highlight can already have queued the next frame in roamHud.
+    // Share that request instead of starting another permanent animation loop.
+    if (activeInterval) kick();
+    else if (running && !raf) { raf = -1; idleTimer = window.setTimeout(() => { raf = 0; kick(); }, 33); }
   };
   const onScroll = () => {
     if (!active) return;
     if (held && !roam?.active) { scrollTo({ top: held.y, behavior: 'instant' }); return; } // a thing in hand: the scroll holds where it was
     if (roam?.active) { roamY = -1; return; } // walked, the page follows him: a scroll from the keys or the bar is put back on the next frame
-    target = progress(); kick();
+    const next = progress();
+    if (next !== target) lastScroll = performance.now();
+    target = next;
+    if (raf === -1) { clearTimeout(idleTimer); raf = 0; }
+    kick();
   };
 
   // ---- the Walk mode: the switch up top, the keys, the mouse
   const modeButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-mode]')], prompt = root.querySelector<HTMLElement>('[data-roam-prompt]');
   const keys = root.querySelector<HTMLElement>('[data-roam-keys]');
+  const traffic = createTraffic(root.querySelector<HTMLButtonElement>('[data-traffic]')!);
   const keycaps = [...root.querySelectorAll<HTMLButtonElement>('[data-roam-key]')];
   const keyLabels = new Map(keycaps.map(b => [b.dataset.roamKey!, b.querySelector<HTMLElement>('[data-key-label]')]));
   const sources = new Map<string, string>(), captures = new Map<number, HTMLButtonElement>();
@@ -2249,6 +2373,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   let roamPrompt = '', dragging = false, ghosts: Set<Object3D> | undefined;
   /** What is not solid to a walker: what stands for the far distance, what moves by itself, water, light. */
   const ghost = (mesh: Mesh): boolean => {
+    if (mesh.name.includes('|mat:modelTrim|')) return true;
     const flag = mesh.name.split('|')[3] ?? '';
     if (['city', 'sky', 'flight', 'mover', 'curtain', 'person', 'walk', 'walkLamp', 'glow', 'fan'].includes(flag) || mesh.name.startsWith('crowd:') || mesh.name === 'torontoSkyline') return true;
     ghosts ??= new Set<Object3D>([flightRoll, ...live.backdrops.map((b) => b.root), ...live.doors.map((d) => d.obj), ...live.movers.map((m) => m.obj), ...live.cues.map((k) => k.obj), ...live.drops.map((d) => d.obj), ...live.rises.map((r) => r.obj), ...live.indoor.map((v) => v.obj), ...live.fans, ...marks.map((k) => k.mesh)]);
@@ -2275,27 +2400,28 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     if (y !== roamY) { roamY = y; scrollTo({ top: y, behavior: 'instant' }); }
   };
   const measureRoam = () => { if (active && roam?.active) { roamLayout = { tops: articles.map((a) => a.offsetTop), base: root.getBoundingClientRect().top + scrollY }; roamY = -1; } };
-  const setMode = async (walk: boolean) => {
-    if (!active || !ready || stopped || walk === !!roam?.active) return;
+  const prepareWalk = async () => {
+    const exclusive = () => {
+      const pairs = roomDoors(), out: Array<[(typeof live.doors)[number], (typeof live.doors)[number]]> = [];
+      if (pairs.lawn && pairs.bridge) out.push([pairs.lawn, pairs.bridge]);
+      return out;
+    };
+    roam = createRoam({ groups, dolly, span: STAGE_SPAN, doors: live.doors, skip: ghost, exclusive, released: clearKeys, breathe,
+      buildTree: geometry => geometrySource.boundsTree(geometry) });
+    await roam.prepare(advance);
+  };
+  const setMode = (walk: boolean) => {
+    if (!active || !ready || stopped || !roam || walk === roam.active) return;
     if (held) { putBack(); finishHeld(); }
     setRim(undefined);
     if (walk) {
-      const exclusive = () => { // the pairs, as they are when E is pressed: a pair's doors may land after the Walk begins
-        const pairs = roomDoors(), out: Array<[(typeof live.doors)[number], (typeof live.doors)[number]]> = [];
-        if (pairs.lawn && pairs.bridge) out.push([pairs.lawn, pairs.bridge]);
-        return out;
-      };
-      roam ??= createRoam({ groups, dolly, span: STAGE_SPAN, doors: live.doors, landed: (i: number) => landed[i], skip: ghost, exclusive, released: clearKeys });
-      root.dataset.mode = 'preparing';
-      await roam.prepare();
-      if (stopped) return;
-      await waitActive();
       roam.enter(lastQ);
       measureRoam();
       root.dataset.mode = 'walk';
       lastT = performance.now();
     } else if (roam) {
       const q = roam.exit();
+      traffic?.update();
       if (document.pointerLockElement === canvas) document.exitPointerLock();
       root.dataset.mode = 'scroll';
       roamLayout = undefined;
@@ -2352,6 +2478,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     }
     if (roam?.active) {
       if (e.repeat) { if (sources.has(`keyboard:${e.code}`)) e.preventDefault(); return; }
+      if (e.code === 'KeyM') { traffic?.toggle(); return; }
       if (keyDown(e.code, `keyboard:${e.code}`)) {
         if (e.code !== 'Escape') e.preventDefault();
         const label = keyLabels.get(e.code);
@@ -2422,15 +2549,17 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     keys?.toggleAttribute('data-locked', locked);
     for (const b of keycaps) { b.tabIndex = locked ? -1 : 0; b.setAttribute('aria-disabled', String(locked)); }
   };
-  const onHidden = () => { if (document.hidden) roam?.release(); };
+  const onHidden = () => { if (document.hidden) { roam?.release(); traffic?.update(); } };
   const setActive = (value: boolean) => {
     if (stopped || value === active) return;
     active = value;
     if (!active) {
+      activeInterval = false;
       if (raf > 0) cancelAnimationFrame(raf);
       clearTimeout(idleTimer);
       raf = 0;
       roam?.release(); dragging = false; lastPt = undefined;
+      traffic?.update();
       video.pause();
       if (document.pointerLockElement === canvas) document.exitPointerLock();
     } else {
@@ -2461,6 +2590,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   if (AUDIT) Object.assign(diagnostics, { setMode, roam: () => roam });
   const io = new IntersectionObserver(([e]) => {
     visible = e.isIntersecting;
+    if (!visible) traffic?.update();
     if (visible && active) { video.play().catch(() => {}); kick(); } else video.pause();
   });
   io.observe(root);
@@ -2469,183 +2599,172 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   fit();
   onScroll();
 
-  /**
-   * A landed set, warmed behind the frames: every mesh of it stands in a scene of its own under the set's air and light, its programs
-   * are compiled in the background (KHR_parallel_shader_compile), its textures go up a few a frame, and each batch is drawn once into
-   * an 8 px target, so nothing stalls when he walks in. The live scene is never touched, so no frame sees a thing moved for it.
-   */
+  // Warm the complete ring once for each viewpoint, including the lamps beyond
+  // the doors. The small target prepares every mesh even when off camera.
   const warmSet = async (i: number) => {
     const S = SETS[i], warm = new Scene();
     warm.environment = roomEnvironments.get(i)?.texture ?? (i === 5 && flightEnvironment ? flightEnvironment.texture : S.env === 'sky' ? skyEnv : studioEnv);
     warm.fog = scene.fog;
     // what a frame in the set draws, as enter() has it: the set and its two neighbours in the ring (their lamps count toward the
     // programs everything is compiled with, so a set is warmed once both neighbours are in), what is carried there, and the sky
-    const lights: Light[] = [sun, hemi], objects: Object3D[] = [];
-    const take = (o: Object3D) => { if (o instanceof Light) lights.push(o); else if (o instanceof Mesh || o instanceof Points) objects.push(o); };
-    groups.forEach((g, k) => {
+    const lights: Light[] = [sun, hemi], objects: Object3D[] = [], lightRooms = new Map<Light, number>();
+    const take = (o: Object3D) => { if (o instanceof Light) lights.push(o); else if (o instanceof Mesh || o instanceof Points || o instanceof Sprite) objects.push(o); };
+    for (const [k, g] of groups.entries()) {
       const d = Math.min(Math.abs(k - i), groups.length - Math.abs(k - i));
-      if (!(d <= 1 || (S.also ?? []).includes(k)) || (i === 6 && k === 5)) return; // the hall never draws the aircraft
+      if (!(d <= 1 || (S.also ?? []).includes(k)) || (i === 6 && k === 5)) continue; // the hall never draws the aircraft
       g.updateWorldMatrix(true, true);
-      g.traverse(take);
-    });
+      g.traverse(o => { take(o); if (o instanceof Light) lightRooms.set(o, k); });
+      await breathe();
+    }
     for (const carried of [...(TOUR_SETS.has(i) ? [heldLaptop] : []), ...(i === 11 ? [heldDegree, thrownBall] : []), ...(i === 10 ? [heldCoffee] : [])]) carried?.traverse(take);
     if (S.outlook === true || S.env === 'sky') objects.push(sky);
     if (S.sky) objects.push(dome);
+    if (WALK_SETS.has(i)) for (const object of scene.children) if (object.name.startsWith('b|weather|')) objects.push(object);
+    const roomLights: Array<{ clone: Light; set: number; visible: boolean }> = [];
     for (const light of lights) {
-      const clone = light.clone(); clone.position.setFromMatrixPosition(light.matrixWorld); warm.add(clone);
+      const clone = light.clone(); clone.matrixAutoUpdate = true; clone.position.setFromMatrixPosition(light.matrixWorld); warm.add(clone);
+      const set = lightRooms.get(light);
+      if (set !== undefined) roomLights.push({ clone, set, visible: clone.visible });
       if (clone instanceof DirectionalLight) { clone.target.position.copy(sun.target.position); warm.add(clone.target); }
     }
-    const proxies = objects.map((object) => { const proxy = object.clone(false); proxy.matrixAutoUpdate = false; proxy.matrix.copy(object.matrixWorld); proxy.frustumCulled = false; proxy.visible = true; return proxy; });
+    // These are the additional room masks used by tick() and the handset capture.
+    // They only need another program collection if they actually remove a light.
+    const hiddenLights = (i === 0 ? [[12]] : i === 4 ? [[3], [5], [3, 5]] : i === 6 ? [groups.map((_, k) => k).filter(k => k !== 6)] : [])
+      .filter(hidden => roomLights.some(light => light.visible && hidden.includes(light.set)));
+    const proxies: Object3D[] = [];
+    for (const object of objects) {
+      const proxy = object.clone(false); proxy.matrixAutoUpdate = false; proxy.matrix.copy(object.matrixWorld); proxy.frustumCulled = false; proxy.visible = true;
+      proxies.push(proxy);
+      await breathe();
+    }
     if (!proxies.length) return;
     try {
-      warm.add(...proxies);
-      await renderer.compileAsync(warm, camera);
-      warm.remove(...proxies);
-      let n = 0;
       for (const object of objects) {
         const material = (object as Mesh).material;
-        for (const m of Array.isArray(material) ? material : [material]) for (const value of Object.values(m)) {
-          if (value instanceof Texture && !value.isRenderTargetTexture && !(value instanceof VideoTexture) && !uploaded.has(value)) { renderer.initTexture(value); uploaded.add(value); if (++n % 4 === 0) await breathe(); }
+        for (const m of Array.isArray(material) ? material : [material]) {
+          const textures = [...Object.values(m), ...(m instanceof ShaderMaterial ? Object.values(m.uniforms).flatMap(u => Array.isArray(u.value) ? u.value : [u.value]) : [])];
+          for (const value of textures) {
+            if (value instanceof Texture && !value.isRenderTargetTexture && !(value instanceof VideoTexture) && !uploaded.has(value)) { await breathe(); renderer.initTexture(value); uploaded.add(value); await breathe(); }
+          }
         }
       }
-      for (let offset = 0; offset < proxies.length; offset += 64) {
+      for (let offset = 0; offset < proxies.length;) {
         await waitActive();
-        const batch = proxies.slice(offset, offset + 64);
+        const batch = proxies.slice(offset, offset += preparationBatch());
         warm.add(...batch);
+        await breathe();
+        for (const hidden of hiddenLights) {
+          try {
+            for (const light of roomLights) light.clone.visible = light.visible && !hidden.includes(light.set);
+            await programs.scene(warm, camera, warmTarget);
+          } finally { for (const light of roomLights) light.clone.visible = light.visible; }
+          await breathe();
+        }
+        await programs.scene(warm, camera, warmTarget);
+        await breathe();
         const previous = renderer.getRenderTarget(), auto = renderer.shadowMap.autoUpdate;
-        renderer.shadowMap.autoUpdate = offset === 0; // the first batch gives each cloned light a real depth map
-        renderer.setRenderTarget(warmTarget); renderer.render(warm, camera); renderer.setRenderTarget(previous);
-        renderer.shadowMap.autoUpdate = auto;
+        renderer.shadowMap.autoUpdate = true; // also prepare later batches' custom depth shaders
+        try { renderer.setRenderTarget(warmTarget); renderer.render(warm, camera); }
+        finally { renderer.setRenderTarget(previous); renderer.shadowMap.autoUpdate = auto; }
         warm.remove(...batch);
-        await yieldToBrowser();
+        await breathe();
       }
     } finally {
       for (const o of warm.children) if (o instanceof DirectionalLight || o instanceof PointLight) o.shadow.dispose();
     }
   };
 
-  const FIRST = [0, 1, 2, 3]; // before the canvas: the first three doorways stand open (no leaf to hold shut), so the apartment, the bedroom, the lab and the lawn come in together
-  const prepare = async () => {
-    if (Number.isInteger(exportSet) && SETS[exportSet]) { await loadSet(exportSet); return; }
-    let loaded = 0;
-    const bring = async (i: number) => {
-      checkActive();
-      await loadSet(i);
-      land(i);
-      // The first four sets fill half the ring; later sets arrive after the pill fades.
-      report(`Loading the journey · ${++loaded} of ${SETS.length}`, loaded / (2 * FIRST.length));
-    };
-    await loadInOrder(FIRST, bring);
-    await Promise.all(artwork);
-    const [laptop, coffee] = await Promise.all([geometrySource.load('laptopTour'), geometrySource.load('paperCup')]);
-    buildMarks();
-    checkActive();
-    buildHeldLaptop(laptop);
-    degreeSheet = makeDegree();
-    heldDegree.add(degreeSheet.mesh);
-    { const ball = makeDegree(); ball.crush(1, 0); thrownBall = ball.mesh; } // the same sheet, crushed: what flies to the bin
-    thrownBall.visible = false;
-    scene.add(thrownBall);
-    { // where it leaves the hand: the held place at the chapter the throw begins, in the world
-      const f = dolly(DEGREE.thrown[0]), eye = new PerspectiveCamera();
-      eye.position.set(...f.cam); eye.lookAt(new Vector3(...f.look)); eye.updateMatrixWorld();
-      release.set(0.12, -0.18, -0.46).applyMatrix4(eye.matrixWorld);
-    }
-    const mug = placeBuilt('paperCup', { build: 'paperCup', at: [0, 0, 0] }, false, coffee);
-    mug.scale.setScalar(0.82);
-    mug.traverse((o) => { if (o instanceof Mesh) { o.castShadow = false; o.receiveShadow = false; } });
-    heldCoffee.add(mug);
-    crowdFrames = [paintTex('crowd', 0), paintTex('crowd', 1)];
-
-    // Warm small batches in each room's actual lighting. Disable frustum culling on the proxies:
-    // a single render from the opening camera left unseen geometry cold until the visitor turned.
-    try {
-      // Include animation frames not yet referenced by a visible material.
-      for (const texture of paintCache.values()) { renderer.initTexture(texture); uploaded.add(texture); await breathe(); }
-      for (const i of FIRST) {
-        checkActive();
-        report(`Preparing the walk · ${FIRST.indexOf(i) + 1} of ${FIRST.length}`, .5 + FIRST.indexOf(i) / (2 * FIRST.length));
-        frame(dolly(DOLLY.find((key) => key.set === i && key.blend === undefined)!.q));
-        heldLaptop.visible = TOUR_SETS.has(i); heldDegree.visible = i === 11; heldCoffee.visible = i === 10;
-        // what the walk brings in later is warmed now: the whale under its rising plane, the movers, the hall beyond Volta's far wall, the leaves and the snow in the air
-        for (const r of live.rises) r.obj.visible = r.obj.parent?.visible ?? false;
-        for (const m of live.movers) m.obj.visible = groups[m.set].visible;
-        for (const k of live.cues) k.obj.visible = true;
-        for (const k of marks) { k.mesh.visible = true; (k.mesh.material as MeshBasicMaterial).opacity = 0.9; }
-        if (thrownBall) thrownBall.visible = i === 11;
-        if (i === 10) groups[11].visible = true;
-        if (WALK_SETS.has(i)) weather.update({ ...airAt(i === 8 ? 9.6 : i === 9 ? 11 : 12), leaves: 1, snow: 1 }, 0, camera.position); else weather.update(undefined, 0, camera.position);
-        scene.updateMatrixWorld(true);
-        const warmScene = new Scene();
-        warmScene.environment = scene.environment; warmScene.fog = scene.fog;
-        const objects: Object3D[] = [];
-        scene.traverseVisible((object) => {
-          if (object instanceof Light) {
-            const light = object.clone(); light.position.setFromMatrixPosition(object.matrixWorld);
-            warmScene.add(light);
-            if (light instanceof DirectionalLight) { light.target.position.copy(sun.target.position); warmScene.add(light.target); }
-          } else if (object instanceof Mesh || object instanceof Points) objects.push(object);
-        });
-        for (let offset = 0; offset < objects.length; offset += 16) {
-          const batch = objects.slice(offset, offset + 16).map((object) => {
-            const proxy = object.clone(false); proxy.matrixAutoUpdate = false; proxy.matrix.copy(object.matrixWorld); proxy.frustumCulled = false;
-            return proxy;
-          });
-          for (const object of batch) {
-            const material = (object as Mesh).material;
-            for (const m of Array.isArray(material) ? material : [material]) for (const value of Object.values(m)) {
-              if (value instanceof Texture && !value.isRenderTargetTexture && !(value instanceof VideoTexture) && !uploaded.has(value)) {
-                renderer.initTexture(value); uploaded.add(value); await breathe();
-              }
+  const preparePasses = async () => {
+    // Prepare the existing fullscreen shaders without advancing N8AO's frame or
+    // accumulation state. Other passes have no frame history; their own render
+    // methods select the exact output/tone-map/blur variants in collection mode.
+    const quads = ao as unknown as Record<string, unknown> & { detectTransparency(): void };
+    quads.detectTransparency();
+    for (const [index, pass] of composer.passes.entries()) {
+      if (pass === plain || (!pass.enabled && (pass !== ao || off.has('ao')))) continue;
+      const previous = renderer.getRenderTarget(), screen = pass.renderToScreen;
+      try {
+        pass.renderToScreen = composer.isLastEnabledPass(index);
+        renderer.setRenderTarget(warmTarget);
+        programs.collect(() => {
+          if (pass === ao) {
+            for (const value of Object.values(quads)) {
+              const quad = value as { material?: Material; render?: (renderer: WebGLRenderer) => void } | null;
+              if (quad?.material instanceof Material && typeof quad.render === 'function') quad.render(renderer);
             }
-          }
-          warmScene.add(...batch);
-          await renderer.compileAsync(warmScene, camera);
-          checkActive();
-          const shadowUpdate = renderer.shadowMap.autoUpdate;
-          // Each cloned light needs a real depth map before its shadow sampler can be used.
-          renderer.shadowMap.autoUpdate = offset === 0;
-          renderer.setRenderTarget(warmTarget);
-          renderer.render(warmScene, camera);
-          renderer.setRenderTarget(null);
-          renderer.shadowMap.autoUpdate = shadowUpdate;
-          warmScene.remove(...batch);
-          await yieldToBrowser();
-        }
-        warmScene.traverse((object) => { if (object instanceof DirectionalLight || object instanceof PointLight) object.shadow.dispose(); });
-        // Prime shadow and postprocessing variants too, while the static opening still covers the canvas.
+          } else pass.render(renderer, warmTarget, warmTarget, 0, false);
+        });
+      } finally { renderer.setRenderTarget(previous); pass.renderToScreen = screen; }
+      await programs.wait();
+      await breathe();
+    }
+  };
+  const prepare = async () => {
+    const room = new RoomEnvironment();
+    const openingEnvironment = (source: Scene, sigma: number, near: number, far: number) => () => {
+      // These two environments used to be made before applyTheme(). Keep that
+      // exact clear colour while their work now overlaps the first downloads.
+      const color = renderer.getClearColor(new Color()), alpha = renderer.getClearAlpha();
+      renderer.setClearColor(openingClear, openingAlpha);
+      try { return pmrem.fromScene(source, sigma, near, far); }
+      finally { renderer.setClearColor(color, alpha); }
+    };
+    const environments = (async () => {
+      studioEnv = (await makeEnvironment(openingEnvironment(room, 0.04, 0.1, 100))).texture;
+      skyEnv = (await makeEnvironment(openingEnvironment(skyScene, 0, 0.1, 3000))).texture;
+    })();
+    if (Number.isInteger(exportSet) && SETS[exportSet]) { await environments; await loadSet(exportSet); return; }
+    const rooms = SETS.map((_, i) => i);
+    await Promise.all([
+      environments.then(advance),
+      loadInOrder(rooms, async i => {
         await waitActive();
+        await loadSet(i);
+        checkActive();
+        diagnostics.loaded++;
+        advance();
+      }),
+    ]);
+    await waitActive();
+    scene.add(...groups);
+    const moving = new Set([flightRoll, flightWorld, ...live.fans, ...live.doors.map(d => d.obj),
+      ...live.drops.map(d => d.obj), ...live.cues.map(d => d.obj), ...live.movers.map(d => d.obj)]);
+    for (const [i, group] of groups.entries()) {
+      settleRoom(group, moving, new Set(live.mixers.filter(m => m.set === i).map(m => m.mixer.getRoot() as Object3D)));
+      await breathe();
+    }
+
+    // Collision trees use the worker while the GPU prepares the same rooms.
+    const warm = async () => {
+      for (const texture of paintCache.values()) { renderer.initTexture(texture); uploaded.add(texture); await breathe(); }
+      for (const i of rooms) {
+        await waitActive();
+        frame(dolly(DOLLY.find(key => key.set === i && key.blend === undefined)!.q));
+        await warmSet(i);
+        if (i === 0) await preparePasses();
         composer.render();
+        advance();
         await yieldToBrowser();
       }
-      await phone.prepare();
-    } finally { renderer.setRenderTarget(null); }
-    checkActive();
-    heldLaptop.visible = heldDegree.visible = heldCoffee.visible = false;
-    cur = target; vel = 0; lastT = performance.now();
-    ready = true;
-    diagnostics.readyMs = Math.round(performance.now());
-    root.dataset.stage = 'ready';
-    report('Journey ready', 1);
-    kick();
-    // the rest of the world, in the story's order, two sets at a time (a line carries no more for three, it only lands them out of order); each is warmed as it lands, a batch a frame
-    const warmLater = (i: number) => { warming = warming.then(() => warmSet(i)).catch((err) => { if (!stopped) console.warn('[journey] a set was not warmed', err); }); };
-    const rest = () => loadInOrder(SETS.map((_, i) => i).filter((i) => !landed[i]), async (i) => {
-      await bring(i);
-      warmLater(i - 1); // its neighbours are both in now
-      if (i === SETS.length - 1) { warmLater(i); warmLater(0); } // the ring closes: the last set, and the first again with the last beside it
-    });
-    try { await rest(); } catch (err) {
-      if (stopped) throw err;
-      console.warn('[journey] a set did not load; trying once more', err); // one more go after a breath: a dropped connection, not a missing file
-      await new Promise((resolve) => setTimeout(resolve, 3000));
-      checkActive();
-      await rest();
-    }
+      await phone.prepare(programs.scene);
+      advance();
+    };
+    await Promise.all([warm(), prepareWalk()]);
+    await waitActive();
     geometrySource.dispose(); geometryGone = true;
     MeshoptDecoder.useWorkers(0);
-    await warming;
     diagnostics.allMs = Math.round(performance.now());
+
+    // Draw the real opening pose behind the cover. Nothing is revealed until
+    // this frame has passed through the same effects as a scrolling frame.
+    target = cur = progress(); vel = 0; lastT = performance.now();
+    ready = true;
+    tick(lastT);
+    canvas.classList.add('on');
+    advance();
+    diagnostics.readyMs = Math.round(performance.now());
+    root.dataset.stage = 'ready';
+    if (status) status.textContent = 'Journey ready';
   };
   const dispose = () => {
     if (stopped) return;
@@ -2655,9 +2774,11 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     geometrySource.dispose();
     MeshoptDecoder.useWorkers(0);
     loadingManager.abort();
+    texLoader.dispose();
     if (raf > 0) cancelAnimationFrame(raf);
     raf = -1;
     roam?.release();
+    traffic?.dispose();
     keys?.removeEventListener('pointerdown', onCapDown);
     keys?.removeEventListener('pointerup', onCapUp);
     keys?.removeEventListener('pointercancel', onCapUp);
@@ -2708,10 +2829,9 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   };
   void prepare().catch((err) => {
     if (stopped) return;
-    if (ready) { console.warn('[journey] a set past the door did not load; its door stays shut', err); return; } // the journey he is on stays up
     dispose();
     root.dataset.stage = 'error';
-    report('The 3D journey could not load. You can still read the story.');
+    if (status) status.textContent = 'The 3D journey could not load. You can still read the story.';
     console.warn('[journey] a set did not load', err);
   });
   return Object.assign(dispose, { setActive });

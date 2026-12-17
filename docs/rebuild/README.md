@@ -73,9 +73,18 @@
 - [64. Stop the 3D text at the bottom](64-3d-text-stop.md) Pin the final text while the remaining scroll finishes the unchanged 3D journey.
 - [65. Links signpost](65-links-signpost.md) Put the approved Mixed links post over the graphic walk, with empty ground at the end and no footer links.
 - [66. The local 3D loading failure](66-local-3d-loading.md) Trace the startup failure to Vite's dependency cache and check the last three graphic scenes.
+- [67. Open directly in the room](67-desktop-first-paint.md) Choose the laptop opening before the graphic artwork is parsed and capture a clean opening image.
 - [68. The apartment doors and the approach to Halifax](68-apartment-and-halifax.md) Mark the way into the story, return to the desk, detail the Toronto landmarks and descend past the bridge and rooftops in Halifax.
 - [69. The left window seat](69-left-window-seat.md) Board on the left and keep the Halifax harbour and rooftops in view through the port window.
 - [70. Forward over Halifax](70-forward-flight.md) Fly forward from the left seat, with the bridge and rooftops passing toward the tail.
 - [71. A clear view of Halifax](71-clear-flight-window.md) Remove the wing, engine and visible light fixtures from the flight.
 - [72. Looking ahead from the left seat](72-forward-window-seat.md) Restore the gentle forward view through the window during the Halifax descent.
 - [73. Restore the project archive](73-restore-the-archive.md) Bring back the original screenshot gallery and filters from the curl-era site.
+- [74. Open in the room while 3D loads](74-opening-room-loader.md) Show the opening room immediately on desktop and animate the 3D loading indicator beside the introduction.
+- [75. Model detail in Scroll and Walk](75-model-detail.md) Refine the existing objects, fabrics, campus and Toronto skyline while keeping the same 33 interactions.
+- [76. Toronto at dusk](76-toronto-lighting.md) Relight the apartment, refine the window and fabrics, and tighten the camera response on short scrolls.
+- [77. Toronto traffic in Walk](77-toronto-traffic.md) Add optional sound at the apartment window that follows the listener's direction and fades at both doors.
+- [78. The dark apartment and a smoother Walk](78-smooth-walk.md) Restore the original lighting and effects, stop duplicate frames and reduce pauses while loading rooms.
+- [79. Open directly on the apartment](79-quiet-opening.md) Remove the loading card and keep the desk visible while the room loads.
+- [80. From blueprint to apartment](80-blueprint-opening.md) Reveal the night apartment as all 13 rooms prepare for Scroll and Walk.
+- [81. Filling the blueprint](81-filling-the-blueprint.md) Trace and fill the apartment one shape at a time and refine the loading type.

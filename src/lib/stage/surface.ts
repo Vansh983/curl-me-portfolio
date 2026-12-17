@@ -10,6 +10,8 @@ export type Kind =
   | 'smooth' | 'orange' | 'plaster' | 'grain' | 'plank' | 'weave' | 'pile'
   | 'brushed' | 'speckle' | 'pores' | 'strand' | 'pebble' | 'leaf' | 'ripple';
 
+export type Finish = 'wood' | 'cloth' | 'pile' | 'plaster' | 'leather' | 'paper';
+
 type SurfaceName =
   | 'paint' | 'plaster' | 'wood' | 'plank' | 'fabric' | 'cotton' | 'carpet' | 'plastic'
   | 'metal' | 'steel' | 'gold' | 'rubber' | 'paper' | 'ceramic' | 'concrete'
@@ -303,4 +305,29 @@ export function detailMap(kind: Kind, size = 256): Uint8Array {
     cache.set(key, m);
   }
   return m;
+}
+
+/** Seamless linear reflectance. The renderer compensates for the mean so dyes keep their colour. */
+export function finishMap(finish: Finish, size: number): { pixels: Uint8Array; mean: number } {
+  const pixels = new Uint8Array(size * size * 4);
+  const wood = finish === 'wood', cloth = finish === 'cloth';
+  const grain = wood ? heightField('grain', size) : value(size, size, 113);
+  const cloud = fbm(size, wood ? 8 : 12, 29, 3, 0.55, wood ? 0.25 : 1);
+  const strength = { wood: 0.5, cloth: 0.34, pile: 0.46, leather: 0.32, paper: 0.25, plaster: 0.075 }[finish];
+  let sum = 0;
+  for (let i = 0; i < size * size; i++) {
+    let tone = grain[i] - 0.5;
+    if (wood) {
+      // Fine vessels follow the same grain as the normal map.
+      tone += 0.16 * Math.sin(TAU * (grain[i] * 3 + cloud[i]));
+    } else if (cloth) {
+      const u = (i % size) * TAU / 4, v = Math.floor(i / size) * TAU / 4;
+      tone = tone * 0.7 + 0.24 * Math.sin(u) * Math.cos(v);
+    }
+    const level = Math.round(255 * clamp01(0.78 + strength * (tone * 0.72 + (cloud[i] - 0.5) * 0.28)));
+    pixels[4 * i] = pixels[4 * i + 1] = pixels[4 * i + 2] = level;
+    pixels[4 * i + 3] = 255;
+    sum += level;
+  }
+  return { pixels, mean: sum / (size * size * 255) };
 }
