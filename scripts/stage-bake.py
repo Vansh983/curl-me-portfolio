@@ -36,7 +36,7 @@ DROP_PROP = {"clouds", "bridge", "boats", "piers", "nightSky", "sky", "flightSky
 EMIT = {"paint:screenCode": 4.0, "paint:screenFloqer": 4.0, "paint:screenBoard": 4.0, "paint:screenTerminal": 4.0, "paint:screen": 3.0, "paint:video": 3.0,
         "mat:tubeGlass": 6.0, "mat:bulb": 5.0, "mat:ledStrip": 40.0, "mat:powerLed": 4.0, "mat:xboxGreen": 2.0, "mat:lampGlobe": 6.0,
         "mat:stripLight": 26.0, "mat:ringLight": 22.0}  # Volta: the long strips under the slab, the ring pendants
-LIVE_SURFACE = {"mat:tubeGlass", "mat:bulb", "mat:curtain", "mat:cabinGlass", "mat:handrail"}  # runtime keeps building these pieces
+LIVE_SURFACE = {"mat:tubeGlass", "mat:bulb", "mat:curtain", "mat:cabinGlass", "mat:handrail", "mat:modelTrim"}  # runtime keeps building these pieces
 # in the scene for shadow and bounce, not baked, not exported: the wide ground, the leafy models (bake.ts CONTEXT_*)
 CONTEXT_PROP = {"lawn", "lawnFar", "aircraftSkin", "stageBin", "doorCaseSydney", "doorCaseVolta", "doorCaseFloqer", "doorCaseHome", "doorCaseFront", "doorCaseBrick", "doorCaseRear", "tripPhotoAward", "tripPhotoSign"}
 CONTEXT_MODEL = {"island_tree_01", "volta_fig"}
@@ -198,6 +198,9 @@ scene.world = world
 world.use_nodes = True
 bg = world.node_tree.nodes["Background"]
 sky = hexrgb(MANIFEST["tint"]["sky"])
+apartment = MANIFEST["id"] == "now"
+if apartment:
+    sky = hexrgb("#86A7EF")
 if MANIFEST["env"] == "sky":
     bg.inputs["Color"].default_value = (*sky, 1)
     bg.inputs["Strength"].default_value = 1.0
@@ -211,7 +214,7 @@ if sun_spec["power"] > 0:
     sun_data = bpy.data.lights.new("Sun", "SUN")
     sun_data.energy = sun_spec["power"] * (4.0 if MANIFEST["env"] == "sky" else 2.5)
     sun_data.color = hexrgb(sun_spec["color"])
-    sun_data.angle = math.radians(2.0)
+    sun_data.angle = math.radians(12.0 if apartment else 2.0)
     sun = bpy.data.objects.new("Sun", sun_data)
     scene.collection.objects.link(sun)
     # three: light travels from dir toward the target; glTF import turned y-up into z-up (y -> -z... x, -z, y)
@@ -241,13 +244,35 @@ if shell:
         ld.size, ld.size_y = w, h
         ld.color = sky
         night = MANIFEST["envPower"] < 0.1
-        ld.energy = w * h * (10.0 if night else 30.0)
+        ld.energy = w * h * (21.0 if apartment else 10.0 if night else 30.0)
         lo = bpy.data.objects.new("Window", ld)
         lo.location = pos
         lo.rotation_euler = rot
         scene.collection.objects.link(lo)
 
+if apartment:
+    # Use the actual width of the diffusers in the studio. All the light and penumbrae
+    # go into the diffuse atlas, including the reflected light on the walls.
+    def panel(name, pos, aim, width, height, watts, color):
+        ld = bpy.data.lights.new(name, "AREA")
+        ld.shape = "RECTANGLE"
+        ld.size, ld.size_y = width, height
+        ld.energy, ld.color = watts, hexrgb(color)
+        lo = bpy.data.objects.new(name, ld)
+        lo.location = (pos[0], -pos[2], pos[1])
+        direction = Vector((aim[0], -aim[2], aim[1])) - lo.location
+        lo.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+        scene.collection.objects.link(lo)
+
+    panel("Bed pendant", (-7.1, 2.61, -1.02), (-7.7, 0.56, -1.02), 0.67, 0.58, 49, "#FFCD94")
+    panel("Ceiling disc", (-6.55, 2.71, 0.2), (-6.1, 1.0, 1.2), 0.34, 0.34, 67, "#FFE4C4")
+    panel("Reading lamp", (-8.63, 0.985, 0.42), (-8.5, 0.52, 0.18), 0.14, 0.14, 9, "#FFB766")
+    panel("Desk strip", (-4.48, 1.65, -1.85), (-5.19, 0.71, -1.85), 1.67, 0.055, 26, "#FFC47A")
+    panel("Desk lamp", (-4.5, 1.49, -2.5), (-4.2, 2.18, -1.82), 0.19, 0.19, 16, "#FFB668")
+
 for i, L in enumerate(MANIFEST["lights"]):
+    if apartment and (not L["of"] or L["of"].startswith("b|discLight|")):
+        continue  # the three point approximations replaced by the studio fixtures above
     ld = bpy.data.lights.new(f"Point{i}", "POINT")
     ld.color = hexrgb(L["color"])
     ld.energy = L["intensity"] * 12.0

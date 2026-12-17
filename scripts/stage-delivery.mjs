@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 /** Stable URLs by content: a changed model never reuses a year-cached URL. */
 export function deliveryManifest(publicDir) {
-  return readdirSync(join(publicDir, 'assets'), { recursive: true }).filter((file) => /\.(glb|webp|png|jpe?g|mp4)$/.test(file)).map((file) => {
+  return readdirSync(join(publicDir, 'assets'), { recursive: true }).filter((file) => /\.(glb|webp|png|jpe?g|mp4|mp3)$/.test(file)).map((file) => {
     const source = join(publicDir, 'assets', file), content = readFileSync(source);
     const hash = createHash('sha256').update(content).digest('hex').slice(0, 16);
     const path = relative(publicDir, source).replaceAll('\\', '/');

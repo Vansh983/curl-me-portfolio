@@ -152,7 +152,10 @@ URL flags: `?debug&tier=1` (audits), `&live`, `&void`, `&off=ao,bloom,vignette,s
 | Model placed blind | The pendant stood on its rose, shade in the ceiling, for weeks | `glb.mjs` first |
 | Books intersecting the shelf boards | Both rows of encyclopedias started about 15 cm below their shelves | Measure the broad upward-facing triangles at the model’s placed scale. Put the rows on those heights and look from the aisle (doc 68) |
 | Lightmap on thin bars | Black picture frames came back white at the edges | `CONTEXT_PROP` |
+| Fine details on a baked prop | The GLB already contains the larger forms. Baking a keycap into that lightmap would smear its edges. | Keep the fine geometry in the prop's `modelTrim` mesh. Both `LIVE_SURFACE` lists must agree. Leave picking and walking to the original mesh (doc 75). |
 | Stale opening picture | First screen showed the old room while loading | `poster.mjs` |
+| Delhi in the Toronto window | A pale triangle covered the city below the glass | Limit the neighbour's backdrop to sets 1 and 2 in both baked and live rooms. Probe the bottom of the window in Walk (doc 76). |
+| Returning to Walk from Graphic | A capture clicked the hidden journey section because it also had `data-mode="walk"` | Target `button[data-mode="walk"]` when switching views (doc 77). |
 | A set warmed alone | 284 programs, five stalls on the walk: the ring draws a set's neighbours with it, and their lamps change the programs | Warm the ring under the ring's lights once both neighbours are in (`warmSet`) |
 | Lights cloned per batch | Shadow samplers without a map, `GL_INVALID_OPERATION` twenty times | One warm scene a set, its lights added once |
 | Measured on the dev server | 76 s cold, 2 s warm: neither is the site | `npm run build`, `astro preview`, `stage:audit` |

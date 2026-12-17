@@ -77,7 +77,15 @@ const socialLinks = ['GitHub', 'LinkedIn', 'X'].flatMap(label => {
         </button>
       ))}
     </div>
-    <button type="button" class="text-toggle" data-text-toggle aria-label="Show text" aria-pressed="true" aria-describedby="tip-text">
+    <button type="button" class="mode-toggle" data-traffic hidden aria-label="Toronto traffic" aria-pressed="false" aria-keyshortcuts="M" aria-describedby="tip-traffic">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 9h4l5-4v14l-5-4H3z" />
+        <path class="muted" d="m16 10 5 5m0-5-5 5" />
+        <path class="playing" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
+      </svg>
+      <span class="mode-tip" id="tip-traffic" role="tooltip">Toronto traffic · M</span>
+    </button>
+    <button type="button" class="mode-toggle" data-text-toggle aria-label="Show text" aria-pressed="true" aria-describedby="tip-text">
       <svg aria-hidden="true"><use href="#i-text" /></svg>
       <span class="mode-tip" id="tip-text" role="tooltip">Hide or show the text.</span>
     </button>
@@ -261,7 +269,7 @@ const socialLinks = ['GitHub', 'LinkedIn', 'X'].flatMap(label => {
       font-family: var(--f-body);
     }
     .mode-symbols { position: absolute; }
-    .links, .mode-segments, .text-toggle {
+    .links, .mode-segments, .mode-toggle {
       border-radius: 999px;
       background: rgba(20, 21, 26, .72);
       -webkit-backdrop-filter: blur(14px);
@@ -302,10 +310,13 @@ const socialLinks = ['GitHub', 'LinkedIn', 'X'].flatMap(label => {
     }
     .mode-segments button { width: 96px; height: 34px; border: 0; border-radius: 999px; background: none; z-index: 1; }
     .mode button[aria-pressed='true'] { color: #111; }
-    .mode .text-toggle { width: 42px; height: 42px; }
-    .mode .text-toggle[aria-pressed='true'] { background: #f3f3f1; }
-    .mode .text-toggle:disabled { opacity: .45; cursor: default; }
-    .mode .text-toggle[hidden] { display: none; }
+    .mode .mode-toggle { width: 42px; height: 42px; }
+    .mode .mode-toggle[aria-pressed='true'] { background: #f3f3f1; }
+    .mode .mode-toggle:disabled { opacity: .45; cursor: default; }
+    .mode .mode-toggle[hidden],
+    .mode [data-traffic]:not([hidden]) + [data-text-toggle],
+    .mode [data-traffic][aria-pressed='true'] .muted,
+    .mode [data-traffic][aria-pressed='false'] .playing { display: none; }
     .mode button:focus-visible, .mode a:focus-visible { outline: 2px solid #f3f3f1; outline-offset: 3px; box-shadow: 0 0 0 4px #111; }
     .mode button svg, .mode a svg {
       width: 18px;

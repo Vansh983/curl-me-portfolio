@@ -77,3 +77,6 @@
 - [70. Forward over Halifax](70-forward-flight.md) Fly forward from the left seat, with the bridge and rooftops passing toward the tail.
 - [71. A clear view of Halifax](71-clear-flight-window.md) Remove the wing, engine and visible light fixtures from the flight.
 - [72. Looking ahead from the left seat](72-forward-window-seat.md) Restore the gentle forward view through the window during the Halifax descent.
+- [75. Model detail in Scroll and Walk](75-model-detail.md) Refine the existing objects, fabrics, campus and Toronto skyline while keeping the same 33 interactions.
+- [76. Toronto at dusk](76-toronto-lighting.md) Relight the apartment, refine the window and fabrics, and tighten the camera response on short scrolls.
+- [77. Toronto traffic in Walk](77-toronto-traffic.md) Add optional sound at the apartment window that follows the listener's direction and fades at both doors.

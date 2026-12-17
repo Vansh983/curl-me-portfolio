@@ -2,6 +2,7 @@
 
 Models and textures from [Poly Haven](https://polyhaven.com) (CC0), free models from [BlenderKit](https://www.blenderkit.com) (royalty free), and one from [Sketchfab](https://sketchfab.com) (CC BY 4.0, downloaded with an account). Optimised by scripts/stage-assets.mjs.
 
+- `toronto-night.mp3` is a filtered loop from [TRP’s Toronto rooftop recording](https://freesound.org/people/TRP/sounds/572530/), CC0.
 - `dalhousie_campus` (model), Project-authored in Blender. the dimensional Goldberg campus seen while airborne. See [flight credits](./FLIGHT-CREDITS.md).
 - `sydney_opera_house` (model) by Nick Reinhardt (Sketchfab), CC-BY-4.0, https://sketchfab.com/3d-models/sydney-opera-house-317b2d540f0a4f7e8d87dd3b0372712d. the Opera House across the water from the Sydney window.
 - `cardboard_box_01` (model) by Rahul Chaudhary, CC0, https://polyhaven.com/a/cardboard_box_01. moving boxes in the hacker house.

@@ -25,7 +25,9 @@ async function fetchTo(url, file) {
 }
 
 const size = async (f) => (await stat(f)).size;
-const credits = [];
+const credits = [
+  '- `toronto-night.mp3` is a filtered loop from [TRP’s Toronto rooftop recording](https://freesound.org/people/TRP/sounds/572530/), CC0.',
+];
 const authors = {};
 let total = 0;
 

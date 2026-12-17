@@ -39,18 +39,20 @@ import { crowdSeats, crowdLoop, CROWD, type CrowdSheet } from '../lib/stage/crow
 import { streetLights } from '../lib/stage/city.ts';
 import { boxUv, flatUv } from '../lib/stage/rig.ts';
 import { LM_SCALE, DROP_PROP, CONTEXT_PROP, pieceIsLive, placementIsLive, parseBakedName } from '../lib/stage/bake.ts';
+import { skylineAir, studioDetail, studioFinish, studioGlass } from './stage-apartment.ts';
+import { createTraffic } from './stage-traffic.ts';
 import { flightAt, phoneAt, FLIGHT, PHONE, DEGREE, COFFEE } from '../lib/stage/flight.ts';
 import { FLIGHT_MAP } from '../lib/stage/flight-map.ts';
 import { createPhone } from './stage-phone.ts';
 import { createWeather } from './stage-weather.ts';
-import { mat as matSpec, type Mat } from '../lib/stage/materials.ts';
+import { mat as matSpec, SCAN_FINISH, type Mat } from '../lib/stage/materials.ts';
 import { asset, assetUrl } from '../lib/stage/assets.ts';
 import { stageProgress, STAGE_SPAN, LAST_SPAN, CARD_SPAN, TOUR_GAIN, chapterStart, ch, approach } from '../lib/stage/shot.ts';
 import { createRoam, type Roam } from './stage-roam.ts';
 import { THINGS, type Thing } from '../data/things.ts';
 import { MeshBVH, acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh'; // review only: the leak tool's rays (scripts/look/leaks.mjs)
 import { showSetBackdrops, type SetScoped } from '../lib/stage/lifecycle.ts';
-import { detailMap, fbm, type Kind } from '../lib/stage/surface.ts';
+import { detailMap, fbm, finishMap, type Finish, type Kind } from '../lib/stage/surface.ts';
 import { painters, loadImage, canvas2d, tourLive, SURFACE_PAINT, CITY_PAINT, SCREEN_PAINT, WINDOW_PAINT, BADGE_PAINT, CLOUD_PAINT, beanPaint, type Paint, type Images } from './stage-paint.ts';
 
 const D = Math.PI / 180;
@@ -320,6 +322,20 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     }
     return t;
   };
+  const finishes = new Map<Finish, { map: CanvasTexture; mean: number }>();
+  const finishSurface = (m: MeshStandardMaterial, finish: Finish, repeat: number) => {
+    if (EXPORTING || m.map) return;
+    let source = finishes.get(finish);
+    if (!source) {
+      const n = finish === 'wood' ? 256 : GRAIN;
+      const { pixels, mean } = finishMap(finish, n);
+      source = { map: pixelTex(pixels, n), mean };
+      finishes.set(finish, source);
+    }
+    m.map = source.map.clone();
+    m.map.repeat.setScalar(repeat);
+    m.color.multiplyScalar(1 / source.mean);
+  };
   // roughness wanders across a plain surface: a low noise, its floor set by `vary`, so nothing reads as one flat sheet of plastic
   const wanders = new Map<number, CanvasTexture>();
   const wanderFor = (vary: number): CanvasTexture => {
@@ -481,8 +497,14 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       m.normalScale.set(s.amp ?? 0.25, s.amp ?? 0.25);
     }
     if (!s.tex && !s.unlit && (s.vary ?? 0.2) > 0) m.roughnessMap = tiled(wanderFor(s.vary ?? 0.2));
+    const finish = s.finish ?? (s.tex && SCAN_FINISH[s.tex]);
+    if (finish && !s.unlit) finishSurface(m, finish, 1 / (finish === 'plaster' ? 0.75 : s.tile));
     if (s.layer) { m.polygonOffset = true; m.polygonOffsetFactor = -s.layer; m.polygonOffsetUnits = -s.layer * 3; } // the flat layers of the city keep their order a kilometre off
     if (SNOWED.has(name)) snowCover(m, name);
+    if (['tower', 'towerFar', 'towerTop', 'dome', 'cnShaft', 'cnPod', 'lake'].includes(name)) {
+      m.onBeforeCompile = skylineAir;
+      m.customProgramCacheKey = () => 'studio-skyline';
+    }
     mats.set(name, m);
     return m;
   };
@@ -714,18 +736,41 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     return matFor(s.mat);
   };
 
-  // ---- baked light: a mesh that came back from Blender takes its light from the lightmap alone.
-  // The shader keeps the environment's reflections and drops every direct light and the
-  // hemisphere, so the live sun that lights the curtains does not light the walls twice
-  const bakedLighting = (m: MeshStandardMaterial, lm: Texture) => {
+  // The lightmap carries the room's diffuse lighting. Keep reflections and small-scale
+  // surface relief, and drop direct lights so the live sun does not light the walls twice.
+  const bakedLighting = (m: MeshStandardMaterial, lm: Texture, room: number, info: ReturnType<typeof parseBakedName>) => {
+    const prop = info?.prop;
+    const detail = room === 0 && (prop === 'rugGrey' || info?.surface === 'BedDuvet' || prop === 'ceiling');
     m.lightMap = lm;
     m.lightMapIntensity = LM_SCALE * Math.PI; // Blender's diffuse bake is irradiance over pi
     m.onBeforeCompile = (sh) => {
-      sh.fragmentShader = sh.fragmentShader
+      // A diffuse bake already contains the large shapes' shading. Let just the normal
+      // map's small changes catch the room's key, without adding a second direct light.
+      sh.uniforms.detailLight = { value: new Vector3(...turnDir(room, SETS[room].sun.dir)).normalize() };
+      const byGlass = prop === 'office_chair_black' || prop === 'desk' || prop === 'keyboard_mouse_black' || prop === 'laptop_14_aluminium';
+      sh.uniforms.windowFill = { value: room === 0 ? (byGlass ? 0.92 : 0.17) : 0 };
+      const maps = ShaderChunk.lights_fragment_maps
+        .replace('iblIrradiance += getIBLIrradiance', 'iblIrradiance += 0.0 * getIBLIrradiance')
+        .replace('irradiance += lightMapIrradiance;', `
+          vec3 key = mat3(viewMatrix) * detailLight;
+          #ifdef USE_NORMALMAP
+            float relief = dot(geometryNormal - nonPerturbedNormal, key);
+            lightMapIrradiance *= 1.0 + clamp(relief * 0.68, -0.24, 0.24);
+          #endif
+          // Cool bounce from the apartment glass brings out the silhouette of dark fabric and steel.
+          vec3 sky = windowFill * vec3(0.47, 0.63, 1.0);
+          float facing = max(0.0, dot(geometryNormal, key));
+          irradiance += lightMapIrradiance + sky * (0.22 + facing);
+          #ifdef RE_IndirectSpecular
+            radiance += sky * (0.055 + 0.32 * facing);
+          #endif
+        `);
+      sh.fragmentShader = 'uniform vec3 detailLight; uniform float windowFill;\n' + sh.fragmentShader
         .replace('#include <lights_fragment_begin>', ShaderChunk.lights_fragment_begin.replaceAll('RE_Direct( directLight,', 'directLight.color = vec3( 0.0 ); RE_Direct( directLight,').replaceAll('irradiance += get', 'irradiance += 0.0 * get'))
-        .replace('#include <lights_fragment_maps>', ShaderChunk.lights_fragment_maps.replace('iblIrradiance += getIBLIrradiance', 'iblIrradiance += 0.0 * getIBLIrradiance'));
+        .replace('#include <lights_fragment_maps>', maps);
+      if (detail) studioDetail(sh, prop);
     };
-    m.customProgramCacheKey = () => 'baked';
+    m.customProgramCacheKey = () => detail ? 'baked-' + prop : 'baked';
   };
 
   // ---- live things
@@ -887,6 +932,10 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       mesh.name = `b|${name}|${'mat' in piece.surface ? `mat:${piece.surface.mat}` : `paint:${piece.surface.paint}`}|${p.live ?? ''}`;
       mesh.castShadow = (p.shadow ?? piece.pos.length < 20000) && !('mat' in piece.surface && piece.surface.mat === 'snowForm');
       mesh.receiveShadow = true;
+      if (key === 'mat:modelTrim') {
+        mesh.castShadow = false;
+        mesh.raycast = () => {};
+      }
       if ('paint' in piece.surface && piece.surface.paint === 'leafSprig') { mesh.customDepthMaterial = leafDepth(); mesh.castShadow = true; }
       if ('paint' in piece.surface && piece.surface.paint === 'leafLitter') mesh.castShadow = false;
       if (p.live === 'curtain' && 'mat' in piece.surface && piece.surface.mat === 'curtain') {
@@ -1078,9 +1127,13 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       obj = placeBuilt(p.build!, p, baked, parts);
     }
     obj.position.set(...p.at);
+    if (!EXPORTING && set === 0 && p.build === 'mullions') groups[set].add(studioGlass());
     if (p.live === 'flight') obj.name = p.build ?? 'flightTree';
     if (p.rot) obj.rotation.set(p.rot[0] * D, p.rot[1] * D, p.rot[2] * D);
     if (p.scale !== undefined) typeof p.scale === 'number' ? obj.scale.setScalar(p.scale) : obj.scale.set(...p.scale);
+    if (set === 1 && p.build === 'neighbourHouse' && !baked) {
+      live.backdrops.push({ root: obj, sets: [1, 2] });
+    }
     if (p.live === 'city' || p.live === 'sky' || p.live === 'flight') {
       const sets = p.live === 'sky' ? [Math.max(0, set - 1), set] : [set];
       obj.visible = sets.includes(curSet);
@@ -1150,6 +1203,9 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     for (const o of meshes) {
       const from = o.material as Material;
       const info = parseBakedName(from.name);
+      // Delhi's ground reaches below the Toronto window when both rooms are
+      // loaded. It belongs to the view outside the bedroom and lab only.
+      if (i === 1 && info?.prop === 'neighbourHouse') live.backdrops.push({ root: o, sets: [1, 2] });
       let m: Material = from;
       if (info && info.kind !== 'm') {
         // a built piece or the shell: the designed material, as the runtime would have made it
@@ -1157,7 +1213,14 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
         m = builtMaterial(surface, (info.live || undefined) as Live | undefined).clone();
       }
       if (m instanceof MeshStandardMaterial) {
-        bakedLighting(m, lm);
+        if (info?.prop === 'bed_double' && info.surface !== 'BedPlastic') {
+          // The original scan has an oversized, double-strength wrinkle normal and no cotton grain.
+          m.normalScale.setScalar(0.31);
+          m.roughness = 0.91;
+          finishSurface(m, 'cloth', 12);
+        }
+        if (i === 0 && info) studioFinish(m, info.surface);
+        bakedLighting(m, lm, i, info);
         if (info?.kind === 'm') { m.envMapIntensity = Math.min(m.envMapIntensity, 0.6); if (m.map) m.map.anisotropy = maxAniso; }
       }
       o.material = m;
@@ -1645,6 +1708,9 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       g.visible = d <= 1 || (SETS[i].also ?? []).includes(k); // `also`: a set that keeps a farther one in view (the terrace, two doors long)
     });
     const S = SETS[i];
+    // The studio's static lighting already includes contact shadows. Save the
+    // extra depth, occlusion and denoising passes while walking around it.
+    aoOn(!off.has('ao') && (i !== 0 || LIVE_ALL));
     ao.configuration.intensity = S.baked ? 1.4 : 2.6; // the lightmap already holds the soft occlusion
     scene.environment = roomEnvironments.get(i)?.texture ?? (i === 5 && flightEnvironment ? flightEnvironment.texture : S.env === 'sky' ? skyEnv : studioEnv);
     scene.environmentRotation.set(0, yawOf(i) + (i === 5 ? FLIGHT_SKY_YAW * D : 0), 0);
@@ -1757,7 +1823,16 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
         if (!tinted.has(m)) tinted.set(m, m.material);
         const list = (Array.isArray(m.material) ? m.material : [m.material]).map((x) => {
           const c = x.clone();
-          if (c instanceof MeshStandardMaterial) { c.emissive.copy(accent); c.emissiveIntensity = 0.28; }
+          if (c instanceof MeshStandardMaterial) {
+            // Keep the studio lightmap while the desk is in reach. Material.clone
+            // drops the lighting hook, making the whole desk flash solid green.
+            if (h.p.build === 'desk') {
+              c.onBeforeCompile = x.onBeforeCompile;
+              c.customProgramCacheKey = x.customProgramCacheKey;
+              c.emissive.set('#FFBE78');
+              c.emissiveIntensity = 0.045;
+            } else { c.emissive.copy(accent); c.emissiveIntensity = 0.28; }
+          }
           return c;
         });
         m.material = Array.isArray(m.material) ? list : list[0];
@@ -2049,10 +2124,19 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     const goal = Math.min(target, holdAt); // a set not yet in holds him at the jamb before it; the spring takes him on when it lands
     if (reduce.matches) { cur = goal; vel = 0; }
     else {
-      // a critically damped spring toward the scroll position: weight without wobble
-      const k = 60, c = 2 * Math.sqrt(k);
-      vel += (k * (goal - cur) - c * vel) * dt;
-      cur += vel * dt;
+      // The turn in the apartment covers most of a right angle in one short
+      // scroll. Integrate the faster spring exactly so a long frame cannot
+      // reverse it. Keep the established pacing for longer trips and other sets.
+      if (curSet === 0 && Math.abs(goal - cur) * (chapters - 1) < 0.7) {
+        const omega = 18, decay = Math.exp(-omega * dt);
+        const offset = cur - goal, rate = vel + omega * offset;
+        cur = goal + (offset + rate * dt) * decay;
+        vel = (vel - omega * rate * dt) * decay;
+      } else {
+        const k = 60, c = 2 * Math.sqrt(k);
+        vel += (k * (goal - cur) - c * vel) * dt;
+        cur += vel * dt;
+      }
       if (Math.abs(goal - cur) < 0.0004 && Math.abs(vel) < 0.002) { cur = goal; vel = 0; }
     }
     let q = stageProgress(cur, chapters, STAGE_SPAN);
@@ -2064,6 +2148,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       q = roam.q;
       frame(mainFrame);
       roamHud();
+      traffic?.update(visible && !document.hidden ? mainFrame : undefined);
     } else {
       mainFrame = heldFrame(dolly(q), dt);
       frame(mainFrame);
@@ -2231,6 +2316,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   // ---- the Walk mode: the switch up top, the keys, the mouse
   const modeButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-mode]')], prompt = root.querySelector<HTMLElement>('[data-roam-prompt]');
   const keys = root.querySelector<HTMLElement>('[data-roam-keys]');
+  const traffic = createTraffic(root.querySelector<HTMLButtonElement>('[data-traffic]')!);
   const keycaps = [...root.querySelectorAll<HTMLButtonElement>('[data-roam-key]')];
   const keyLabels = new Map(keycaps.map(b => [b.dataset.roamKey!, b.querySelector<HTMLElement>('[data-key-label]')]));
   const sources = new Map<string, string>(), captures = new Map<number, HTMLButtonElement>();
@@ -2249,6 +2335,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   let roamPrompt = '', dragging = false, ghosts: Set<Object3D> | undefined;
   /** What is not solid to a walker: what stands for the far distance, what moves by itself, water, light. */
   const ghost = (mesh: Mesh): boolean => {
+    if (mesh.name === 'studioGlass' || mesh.name.includes('|mat:modelTrim|')) return true;
     const flag = mesh.name.split('|')[3] ?? '';
     if (['city', 'sky', 'flight', 'mover', 'curtain', 'person', 'walk', 'walkLamp', 'glow', 'fan'].includes(flag) || mesh.name.startsWith('crowd:') || mesh.name === 'torontoSkyline') return true;
     ghosts ??= new Set<Object3D>([flightRoll, ...live.backdrops.map((b) => b.root), ...live.doors.map((d) => d.obj), ...live.movers.map((m) => m.obj), ...live.cues.map((k) => k.obj), ...live.drops.map((d) => d.obj), ...live.rises.map((r) => r.obj), ...live.indoor.map((v) => v.obj), ...live.fans, ...marks.map((k) => k.mesh)]);
@@ -2296,6 +2383,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       lastT = performance.now();
     } else if (roam) {
       const q = roam.exit();
+      traffic?.update();
       if (document.pointerLockElement === canvas) document.exitPointerLock();
       root.dataset.mode = 'scroll';
       roamLayout = undefined;
@@ -2352,6 +2440,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     }
     if (roam?.active) {
       if (e.repeat) { if (sources.has(`keyboard:${e.code}`)) e.preventDefault(); return; }
+      if (e.code === 'KeyM') { traffic?.toggle(); return; }
       if (keyDown(e.code, `keyboard:${e.code}`)) {
         if (e.code !== 'Escape') e.preventDefault();
         const label = keyLabels.get(e.code);
@@ -2422,7 +2511,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     keys?.toggleAttribute('data-locked', locked);
     for (const b of keycaps) { b.tabIndex = locked ? -1 : 0; b.setAttribute('aria-disabled', String(locked)); }
   };
-  const onHidden = () => { if (document.hidden) roam?.release(); };
+  const onHidden = () => { if (document.hidden) { roam?.release(); traffic?.update(); } };
   const setActive = (value: boolean) => {
     if (stopped || value === active) return;
     active = value;
@@ -2431,6 +2520,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
       clearTimeout(idleTimer);
       raf = 0;
       roam?.release(); dragging = false; lastPt = undefined;
+      traffic?.update();
       video.pause();
       if (document.pointerLockElement === canvas) document.exitPointerLock();
     } else {
@@ -2461,6 +2551,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
   if (AUDIT) Object.assign(diagnostics, { setMode, roam: () => roam });
   const io = new IntersectionObserver(([e]) => {
     visible = e.isIntersecting;
+    if (!visible) traffic?.update();
     if (visible && active) { video.play().catch(() => {}); kick(); } else video.pause();
   });
   io.observe(root);
@@ -2658,6 +2749,7 @@ export function mount(root: HTMLElement, canvas: HTMLCanvasElement, chapters: nu
     if (raf > 0) cancelAnimationFrame(raf);
     raf = -1;
     roam?.release();
+    traffic?.dispose();
     keys?.removeEventListener('pointerdown', onCapDown);
     keys?.removeEventListener('pointerup', onCapUp);
     keys?.removeEventListener('pointercancel', onCapUp);
