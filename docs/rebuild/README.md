@@ -1,6 +1,7 @@
 # Build history
 
 - Current stage method: [38. Stage playbook](38-stage-playbook.md).
+- Production setup for [75. Sharing and analytics](75-sharing-and-analytics.md).
 - Other round notes record decisions at the time. Their routes and file paths may have changed.
 - Supporting research and reference photographs stay in their folders.
 
