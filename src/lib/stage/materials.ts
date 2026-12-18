@@ -2,7 +2,7 @@
 // from surface.ts), a painted colour map (tiles, pavers, drawn on a canvas at runtime), or a
 // scanned surface (assets.ts: its relief and roughness, and its colour for floors and wood). Every set has its own palette: warm for 2010, cool and clean for
 // 2013, bright for 2018. uv on shells and built props is in metres; `tile` is metres per repeat.
-import type { Kind } from './surface.ts';
+import type { Finish, Kind } from './surface.ts';
 import flightMap from './halifax-map.json' with { type: 'json' };
 
 export interface Mat {
@@ -10,6 +10,7 @@ export interface Mat {
   rough: number;
   metal?: number;
   grain?: Kind; // a faint normal map, tiled every `tile` metres
+  finish?: Finish; // variation in the base colour of an unprinted surface
   amp?: number; // normal strength, 0..1 (default 0.25)
   paint?: 'brickFront' | 'planks' | 'planksPale' | 'tiles' | 'pavers' | 'windows' | 'nightSky' | 'facade' | 'pitch' | 'windowsDay'; // a painted colour map, tiled every `tile` metres
   tex?: string; // a scanned surface from assets.ts: its relief and roughness, and its colour when it ships one; tiled every `tile` metres
@@ -30,14 +31,20 @@ export interface Mat {
   layer?: number; // flat ground layers on the same plane, kilometres off: drawn over what is under them (polygon offset), higher wins
 }
 
+// These scans supply relief and roughness. The colour belongs to the room.
+export const SCAN_FINISH: Partial<Record<string, Finish>> = {
+  plastered_wall_04: 'plaster', cotton_jersey: 'cloth', wool_boucle: 'cloth', dirty_carpet: 'pile', polar_fleece: 'pile',
+};
+
 export const MATS: Record<string, Mat> = {
+  modelTrim: { color: '#FFFFFF', rough: 0.56, tint: true, vary: 0, tile: 1 },
   ...Object.fromEntries(flightMap.tiles.map((_, i) => [`flightMap${i}`, { color: '#FFFFFF', rough: 1, unlit: true, fog: false, tile: 1 }])),
   cabinWall: { color: '#E3E1D8', rough: 0.42, clearcoat: 0.22, tile: 1 },
   cabinPanel: { color: '#D6D8D6', rough: 0.5, clearcoat: 0.15, clearcoatRough: 0.4, tile: 1 }, // the E175's sidewalls and crown: light grey panels
   cabinDado: { color: '#8C9096', rough: 0.6, tile: 1 }, // the dado, the PSU strip, the seat pockets
   cabinBin: { color: '#EAEAE6', rough: 0.45, clearcoat: 0.2, clearcoatRough: 0.35, tile: 1 }, // the bins and the seat shells
   cabinRunner: { color: '#26313F', rough: 1, tex: 'dirty_carpet', amp: 0.5, tile: 0.6 }, // the aisle runner
-  seatLeather: { color: '#1F2B3F', rough: 0.55, clearcoat: 0.25, clearcoatRough: 0.5, tile: 1 }, // dark blue leather
+  seatLeather: { color: '#1F2B3F', rough: 0.65, finish: 'leather', grain: 'pebble', amp: 0.35, clearcoat: 0.15, clearcoatRough: 0.48, tile: 0.14 }, // dark blue leather
   headrestCloth: { color: '#F4F2EC', rough: 0.95, tex: 'cotton_jersey', amp: 0.4, tile: 0.2 }, // the headrest covers
   cabinSeat: { color: '#233E59', rough: 0.88, tex: 'wool_boucle', amp: 0.4, sheen: 0.6, tile: 0.35 },
   cabinFloor: { color: '#303D49', rough: 1, tex: 'dirty_carpet', amp: 0.6, tile: 0.6 },
@@ -109,10 +116,10 @@ export const MATS: Record<string, Mat> = {
   voltaWhite: { color: '#E6E3DC', rough: 0.55, clearcoat: 0.12, clearcoatRough: 0.4, tile: 1 }, // columns, the sill, the mullions, table legs, the high tables
   voltaBlack: { color: '#1B1B1D', rough: 0.5, env: 0.35, tile: 1 }, // the ring lights' bodies, the linear lights, the booth, the bulkhead over the glass
   voltaBase: { color: '#55524E', rough: 0.7, tile: 1 }, // the baseboard, the columns' feet
-  voltaTableTop: { color: '#C3BCAF', rough: 0.5, grain: 'speckle', amp: 0.08, clearcoat: 0.15, clearcoatRough: 0.4, tile: 1 }, // the flip-top tables: pale grey woodgrain
-  voltaWoodA: { color: '#CDAA84', rough: 0.55, grain: 'grain', amp: 0.3, clearcoat: 0.12, clearcoatRough: 0.5, tile: 0.7 }, // the plank wall and the desk: maple, three tones (plain colours: the oak scan's own colour made them orange)
-  voltaWoodB: { color: '#C09A75', rough: 0.55, grain: 'grain', amp: 0.3, clearcoat: 0.12, clearcoatRough: 0.5, tile: 0.7 },
-  voltaWoodC: { color: '#B08F72', rough: 0.55, grain: 'grain', amp: 0.3, clearcoat: 0.12, clearcoatRough: 0.5, tile: 0.7 },
+  voltaTableTop: { color: '#C3BCAF', finish: 'wood', rough: 0.5, grain: 'grain', amp: 0.08, clearcoat: 0.15, clearcoatRough: 0.4, tile: 1 }, // the flip-top tables: pale grey woodgrain
+  voltaWoodA: { color: '#CDAA84', finish: 'wood', rough: 0.55, grain: 'grain', amp: 0.3, clearcoat: 0.12, clearcoatRough: 0.5, tile: 0.7 }, // the plank wall and the desk: maple, three tones (plain colours: the oak scan's own colour made them orange)
+  voltaWoodB: { color: '#C09A75', finish: 'wood', rough: 0.55, grain: 'grain', amp: 0.3, clearcoat: 0.12, clearcoatRough: 0.5, tile: 0.7 },
+  voltaWoodC: { color: '#B08F72', finish: 'wood', rough: 0.55, grain: 'grain', amp: 0.3, clearcoat: 0.12, clearcoatRough: 0.5, tile: 0.7 },
   voltaBar: { color: '#2B2A2A', rough: 0.45, clearcoat: 0.2, clearcoatRough: 0.4, tile: 1 }, // the bar ledge under the side window
   voltaLime: { color: '#A9A83C', rough: 0.95, tex: 'wool_boucle', amp: 0.4, sheen: 0.5, tile: 0.35 }, // the cube ottomans
   voltaTeal: { color: '#4FB4D0', rough: 0.95, tex: 'wool_boucle', amp: 0.4, sheen: 0.5, tile: 0.35 },
@@ -123,7 +130,7 @@ export const MATS: Record<string, Mat> = {
   voltaDoor: { color: '#4E4E4E', rough: 0.5, clearcoat: 0.15, clearcoatRough: 0.4, tile: 1 }, // Volta's doors: flat charcoal
   stripLight: { color: '#F6F8FF', rough: 0.5, emissive: '#EEF3FF', emissivePower: 3.2, tile: 1 }, // the long white strips
   ringLight: { color: '#FFE9C8', rough: 0.5, emissive: '#FFDDB4', emissivePower: 1.2, bakePower: 1.9, tile: 1 }, // the ring lights' inner faces, warm. Drawn dimmer than they light the room: two metres across and overhead, their bloom laid a pale veil over the black ceiling
-  paperWhite: { color: '#F4F2EC', rough: 0.8, tile: 1 },
+  paperWhite: { color: '#F4F2EC', rough: 0.8, finish: 'paper', tile: 0.12 },
   voltaFloor: { color: '#8C877F', rough: 1, tex: 'dirty_carpet', amp: 0.35, tile: 0.6 }, // warm grey carpet tile
   doorDark: { color: '#2A2522', rough: 0.55, tex: 'oak_veneer_01', amp: 0.4, clearcoat: 0.2, clearcoatRough: 0.4, tile: 1.83 }, // his front door: dark stained oak
   windowDark: { color: '#141A22', rough: 0.12, metal: 0.2, clearcoat: 0.8, clearcoatRough: 0.06, tile: 1 },
@@ -136,8 +143,8 @@ export const MATS: Record<string, Mat> = {
   ferryHull: { color: '#1B2F5C', rough: 0.5, clearcoat: 0.2, tile: 1 },
   lightRed: { color: '#B5262B', rough: 0.5, tile: 1 },
   // 2024, Sydney: the hacker house. A plywood table on trestles, white walls, timber underfoot
-  plywood: { color: '#D8C08E', rough: 0.62, grain: 'speckle', amp: 0.12, clearcoat: 0.12, clearcoatRough: 0.35, tile: 1 },
-  trestle: { color: '#C9B48A', rough: 0.7, tile: 1 },
+  plywood: { color: '#D8C08E', finish: 'wood', rough: 0.62, grain: 'grain', amp: 0.12, clearcoat: 0.12, clearcoatRough: 0.35, tile: 1 },
+  trestle: { color: '#C9B48A', finish: 'wood', rough: 0.7, tile: 1 },
   quayStone: { color: '#4A4A48', rough: 0.9, tile: 1 },
   boothWhite: { color: '#F2F1EC', rough: 0.6, clearcoat: 0.1, tile: 1 },
   // the tour's rooms: expo carpet
@@ -146,14 +153,14 @@ export const MATS: Record<string, Mat> = {
   oldPlastic: { color: '#2C2D30', rough: 0.62, clearcoat: 0.08, clearcoatRough: 0.5, tile: 1 }, // the black plastic of a 2010s monitor
   oldPlasticPale: { color: '#9A9891', rough: 0.7, tile: 1 }, // the greyed beige one
   airBed: { color: '#2A3446', rough: 0.35, clearcoat: 0.5, clearcoatRough: 0.25, tile: 1 }, // flocked PVC, a little sheen
-  airBedFlock: { color: '#3B4457', rough: 0.95, sheen: 0.4, tile: 1 },
+  airBedFlock: { color: '#3B4457', rough: 0.95, sheen: 0.4, finish: 'cloth', tile: 0.35 },
   bedding: { color: '#D9D6CF', rough: 0.95, tex: 'wool_boucle', amp: 0.3, sheen: 0.5, tile: 0.35 },
   // Floqer's house (docs/rebuild/43): the raised air bed, grey bedding, white trestles, an oak standing desk, a white tower, cans and their cases, the foam mark
   airBedCharcoal: { color: '#3A3D44', rough: 0.4, clearcoat: 0.4, clearcoatRough: 0.3, tile: 1 },
-  airBedGrey: { color: '#858990', rough: 0.95, sheen: 0.4, tile: 1 },
+  airBedGrey: { color: '#858990', rough: 0.95, sheen: 0.4, finish: 'cloth', tile: 0.35 },
   beddingGrey: { color: '#8E9198', rough: 0.95, tex: 'wool_boucle', amp: 0.3, sheen: 0.5, tile: 0.35 },
   trestleWhite: { color: '#E9E7E1', rough: 0.6, tile: 1 },
-  deskOak: { color: '#B98E5E', rough: 0.55, grain: 'grain', amp: 0.3, clearcoat: 0.15, clearcoatRough: 0.4, tile: 0.7 },
+  deskOak: { color: '#B98E5E', finish: 'wood', rough: 0.55, grain: 'grain', amp: 0.3, clearcoat: 0.15, clearcoatRough: 0.4, tile: 0.7 },
   towerWhite: { color: '#ECECEA', rough: 0.4, clearcoat: 0.3, clearcoatRough: 0.3, tile: 1 },
   canSilver: { color: '#AEBBD2', rough: 0.3, metal: 0.8, tile: 1 },
   canBlack: { color: '#1E2520', rough: 0.35, metal: 0.6, tile: 1 },
@@ -190,10 +197,10 @@ export const MATS: Record<string, Mat> = {
   facadeDark: { color: '#2B2D31', rough: 0.85, tex: 'plastered_wall_04', amp: 0.4, tile: 3.2 },
   condoCeiling: { color: '#2B2C30', rough: 0.95, tile: 1 },
   condoFloor: { color: '#C9B294', rough: 1, tex: 'herringbone_parquet', amp: 0.6, clearcoat: 0.35, clearcoatRough: 0.3, tile: 3.4 },
-  deskTop: { color: '#1F1F22', rough: 0.45, clearcoat: 0.35, clearcoatRough: 0.25, tile: 1 },
-  deskLeg: { color: '#2A2A2E', rough: 0.4, metal: 0.6, tile: 1 },
-  bezel: { color: '#141416', rough: 0.35, clearcoat: 0.15, tile: 1 },
-  aluminium: { color: '#B9BCC2', rough: 0.35, metal: 0.9, tile: 1 },
+  deskTop: { color: '#1F1F22', rough: 0.56, grain: 'orange', amp: 0.12, clearcoat: 0.2, clearcoatRough: 0.4, tile: 0.18 },
+  deskLeg: { color: '#2A2A2E', rough: 0.51, metal: 0.6, grain: 'brushed', amp: 0.14, tile: 0.25 },
+  bezel: { color: '#141416', rough: 0.51, grain: 'orange', amp: 0.16, clearcoat: 0.1, clearcoatRough: 0.35, tile: 0.08 },
+  aluminium: { color: '#B9BCC2', rough: 0.56, metal: 0.82, grain: 'brushed', amp: 0.21, tile: 0.24 },
   chairFabric: { color: '#4A4E57', rough: 0.95, tex: 'wool_boucle', amp: 0.8, sheen: 0.6, tile: 0.35 },
   chairBase: { color: '#17181B', rough: 0.4, metal: 0.5, tile: 1 },
   tie: { color: '#1F2A4A', rough: 0.7, tile: 1 },
@@ -309,18 +316,18 @@ export const MATS: Record<string, Mat> = {
   mast: { color: '#8B6B4A', rough: 0.6, tile: 1 },
   sail: { color: '#F2EFE6', rough: 0.6, tile: 1 },
   frameBlack: { color: '#1A1A1A', rough: 0.5, tile: 1 },
-  frameWood: { color: '#5C4033', rough: 0.6, tile: 1 },
+  frameWood: { color: '#5C4033', finish: 'wood', rough: 0.6, tile: 1 },
   rod: { color: '#8A6E4E', rough: 0.5, metal: 0.2, tile: 1 },
   // 2020, the Delhi room at night: a pale wall gone grey in lamp light, a cheap wide desk, cardboard, paper, cloth
   delhiWall: { color: '#D9CDB8', rough: 0.92, tex: 'plastered_wall_04', amp: 0.35, tile: 3.2 },
   delhiCeiling: { color: '#D8D2C6', rough: 0.95, tile: 1 },
   deskLaminate: { color: '#B99A72', rough: 0.55, tex: 'oak_veneer_01', amp: 0.4, clearcoat: 0.25, clearcoatRough: 0.3, tile: 1.83 },
   bracket: { color: '#2A2A2E', rough: 0.5, metal: 0.6, tile: 1 },
-  cardboard: { color: '#B58B5A', rough: 0.95, grain: 'weave', amp: 0.1, tile: 0.4 },
+  cardboard: { color: '#B58B5A', rough: 0.95, finish: 'paper', grain: 'pores', amp: 0.18, tile: 0.1 },
   paper: { color: '#F2EFE8', rough: 0.85, tile: 1 },
   cloth0: { color: '#8A2E2E', rough: 0.95, grain: 'weave', amp: 0.2, tile: 0.12 }, cloth1: { color: '#3B4A6B', rough: 0.95, grain: 'weave', amp: 0.2, tile: 0.12 },
   cloth2: { color: '#E8E2D2', rough: 0.95, grain: 'weave', amp: 0.2, tile: 0.12 }, cloth3: { color: '#4A4A4E', rough: 0.95, grain: 'weave', amp: 0.2, tile: 0.12 },
-  plaqueWood: { color: '#3E2A1E', rough: 0.45, clearcoat: 0.4, clearcoatRough: 0.2, tile: 1 },
+  plaqueWood: { color: '#3E2A1E', finish: 'wood', rough: 0.45, clearcoat: 0.4, clearcoatRough: 0.2, tile: 1 },
   plaquePlate: { color: '#D9C58A', rough: 0.3, metal: 0.9, tile: 1 },
   silver: { color: '#D8DADF', rough: 0.25, metal: 1, tile: 1 },
   acrylic: { color: '#DCE6F0', rough: 0.05, clearcoat: 1, clearcoatRough: 0.03, tile: 1 },

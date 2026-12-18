@@ -6,9 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { deliveryManifest } from '../../scripts/stage-delivery.mjs';
 import { SETS } from '../../src/lib/stage/sets.ts';
 
-test('cacheable model and image URLs carry their exact content hash', () => {
+test('cacheable stage assets carry their exact content hash', () => {
   const files = deliveryManifest(fileURLToPath(new URL('../../public', import.meta.url)));
   assert.ok(files.some((file) => file.path.endsWith('/baked/set0.glb')));
+  assert.ok(files.some((file) => file.path.endsWith('/stage/toronto-night.mp3')));
   assert.equal(new Set(files.map((file) => file.versioned)).size, files.length);
   for (const file of files) {
     assert.ok(file.versioned.includes(createHash('sha256').update(file.content).digest('hex').slice(0, 16)));

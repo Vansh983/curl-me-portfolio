@@ -15,7 +15,7 @@ Read this before touching the 3D journey. This is the current method. [The round
 - One scroll drives one camera through 13 sets. Walk mode lets the visitor move away from that path, with collision and doors. The camera is his eyes at 1.6 m.
 - Stack: Astro page, three.js runtime, geometry written in TypeScript, a few licensed models, Blender Cycles lightmaps.
 - Chapter `c` is the unit. Stage progress `q = c / STAGE_SPAN` (19.2). `window.__stage.yFor(q)` gives the scroll for a `q`.
-- The canvas shows after sets 0 to 3 (the first three doorways stand open); the rest come in behind him in order and are warmed behind the frames (doc 49). A scroll past what is in waits a step before the next door begins to open; that door stays shut until the room is in. `?debug`: `__stage.readyMs` the canvas, `__stage.allMs` the whole world, `__stage.loaded` the count. Captures and the audit wait for the whole world.
+- On desktop the apartment drawing reveals the opening picture while all 13 rooms, shaders and Walk collisions load. Scroll and Walk become available with the first live frame (doc 80). With `?debug`, `__stage.loaded` counts assembled rooms, `__stage.allMs` marks the end of preparation and `__stage.readyMs` marks the reveal.
 
 | File | What it holds |
 |---|---|
@@ -29,6 +29,7 @@ Read this before touching the 3D journey. This is the current method. [The round
 | `src/lib/stage/assets.ts` | Every downloaded model and texture, its licence, its `skin` |
 | `src/lib/stage/bake.ts` + `scripts/stage-bake.py` | What is baked and what stays live. Keep the two lists the same |
 | `src/scripts/stage-run.ts` | The runtime: loads, lights, moves, draws |
+| `src/components/JourneyOpening.astro` | The apartment drawing, progress and loading controls. Check against the 1440 × 900 poster whenever the opening view changes. |
 | `src/scripts/stage-paint.ts` | Everything drawn on a canvas: screens, signs, photos, posters |
 | `src/data/about.ts`, `src/components/TextJourney.astro`, `src/scripts/journey-text.ts` | Shared home text and its motion over the stage |
 | `src/data/timeline.ts` | Chapter sizing and timeline data for the plain-text routes |
@@ -152,7 +153,17 @@ URL flags: `?debug&tier=1` (audits), `&live`, `&void`, `&off=ao,bloom,vignette,s
 | Model placed blind | The pendant stood on its rose, shade in the ceiling, for weeks | `glb.mjs` first |
 | Books intersecting the shelf boards | Both rows of encyclopedias started about 15 cm below their shelves | Measure the broad upward-facing triangles at the model’s placed scale. Put the rows on those heights and look from the aisle (doc 68) |
 | Lightmap on thin bars | Black picture frames came back white at the edges | `CONTEXT_PROP` |
+| Fine details on a baked prop | The GLB already contains the larger forms. Baking a keycap into that lightmap would smear its edges. | Keep the fine geometry in the prop's `modelTrim` mesh. Both `LIVE_SURFACE` lists must agree. Leave picking and walking to the original mesh (doc 75). |
 | Stale opening picture | First screen showed the old room while loading | `poster.mjs` |
+| Hidden graphic at startup | The desktop page hid Graphic in CSS before its script saw the hidden attribute. Zero height produced invalid SVG coordinates. | Check the initial home view before measuring. Measure again on `graphic:show` (doc 80). |
+| Late image requests on the dev server | Astro's toolbar fetched the preview and the two Google photos again during the audit. | Inspect the request initiators. Disable the toolbar on the test dev server when measuring site requests (doc 80). |
+| Old loader styles after a local edit | The page contained the new CSS but the dev server's stylesheet module still put the card over the desk | Compare the computed rules with the server HTML. Restart the dev server if they differ (doc 79). |
+| Walk slows down after pickup highlights | A focus change requested a frame inside `tick`, then the end of `tick` started another loop | Use `kick` for every frame request. Check that `roam-bot.mjs` reports `maxSteps` of 1 over a full walk (doc 78). |
+| Delhi in the Toronto window | A pale triangle covered the city below the glass | Limit the neighbour's backdrop to sets 1 and 2 in both baked and live rooms. Probe the bottom of the window in Walk (doc 76). |
+| A loaded room has an empty window | Sydney appeared only after crossing from the hall. The hall hid the backdrop and its fog ended before the Opera House. | Check the view through each opening from both sides. Keep distant scenery in its own haze and mask overlapping cities using the actual opening in `stage-views.ts` (doc 82). |
+| A pause when looking at the first pickup | Cloning a material dropped the baked lighting shader and forced a fresh compile on focus. | Use `copyStageMaterial` for highlights. Trace a full Walk with pickups, since scrolling past them misses the problem (doc 82). |
+| Returning to Walk from Graphic | A capture clicked the hidden journey section because it also had `data-mode="walk"` | Target `button[data-mode="walk"]` when switching views (doc 77). |
+| Controls baked into the opening image | The old Scroll/Walk switch showed above the bed until the canvas faded in | An element screenshot includes overlays. Hide everything except the canvas during the poster capture (doc 67) |
 | A set warmed alone | 284 programs, five stalls on the walk: the ring draws a set's neighbours with it, and their lamps change the programs | Warm the ring under the ring's lights once both neighbours are in (`warmSet`) |
 | Lights cloned per batch | Shadow samplers without a map, `GL_INVALID_OPERATION` twenty times | One warm scene a set, its lights added once |
 | Measured on the dev server | 76 s cold, 2 s warm: neither is the site | `npm run build`, `astro preview`, `stage:audit` |

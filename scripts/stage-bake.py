@@ -36,7 +36,7 @@ DROP_PROP = {"clouds", "bridge", "boats", "piers", "nightSky", "sky", "flightSky
 EMIT = {"paint:screenCode": 4.0, "paint:screenFloqer": 4.0, "paint:screenBoard": 4.0, "paint:screenTerminal": 4.0, "paint:screen": 3.0, "paint:video": 3.0,
         "mat:tubeGlass": 6.0, "mat:bulb": 5.0, "mat:ledStrip": 40.0, "mat:powerLed": 4.0, "mat:xboxGreen": 2.0, "mat:lampGlobe": 6.0,
         "mat:stripLight": 26.0, "mat:ringLight": 22.0}  # Volta: the long strips under the slab, the ring pendants
-LIVE_SURFACE = {"mat:tubeGlass", "mat:bulb", "mat:curtain", "mat:cabinGlass", "mat:handrail"}  # runtime keeps building these pieces
+LIVE_SURFACE = {"mat:tubeGlass", "mat:bulb", "mat:curtain", "mat:cabinGlass", "mat:handrail", "mat:modelTrim"}  # runtime keeps building these pieces
 # in the scene for shadow and bounce, not baked, not exported: the wide ground, the leafy models (bake.ts CONTEXT_*)
 CONTEXT_PROP = {"lawn", "lawnFar", "aircraftSkin", "stageBin", "doorCaseSydney", "doorCaseVolta", "doorCaseFloqer", "doorCaseHome", "doorCaseFront", "doorCaseBrick", "doorCaseRear", "tripPhotoAward", "tripPhotoSign"}
 CONTEXT_MODEL = {"island_tree_01", "volta_fig"}

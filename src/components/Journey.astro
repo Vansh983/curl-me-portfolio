@@ -5,6 +5,8 @@
 import { timeline } from '../data/timeline';
 import { profile, site } from '../data/profile';
 import { deliveryUrl } from '../lib/stage/delivery';
+import { SLOW_STAGE } from '../scripts/stage-notice';
+import JourneyOpening from './JourneyOpening.astro';
 
 type Props = { textOnTop?: boolean };
 const { textOnTop = false } = Astro.props;
@@ -16,24 +18,20 @@ const socialLinks = ['GitHub', 'LinkedIn', 'X'].flatMap(label => {
 });
 ---
 
-<section class="journey" data-n={n} data-text-on-top={textOnTop || undefined}>
-  {/* the sets the canvas waits for come down with the page, not after the renderer: the apartment, the bedroom, the lab and the lawn (stage-run.ts, FIRST) */}
+<section class="journey" data-stage="loading" data-n={n} data-text-on-top={textOnTop || undefined}>
+  {/* Start the first rooms with the document while the renderer downloads. */}
   {[0, 1, 2, 3].map((i) => <link rel="preload" as="fetch" crossorigin="anonymous" fetchpriority={i === 0 ? 'high' : 'auto'} href={deliveryUrl(`/assets/stage/baked/set${i}.glb`)} />)}
-  {[0, 1, 2, 3].map((i) => <link rel="preload" as="image" crossorigin="anonymous" fetchpriority={i === 0 ? 'high' : 'auto'} href={deliveryUrl(`/assets/stage/baked/set${i}_lm.webp`)} />)}
+  {[0, 1, 2, 3].map((i) => <link rel="preload" as="fetch" crossorigin="anonymous" fetchpriority={i === 0 ? 'high' : 'auto'} href={deliveryUrl(`/assets/stage/baked/set${i}_lm.webp`)} />)}
   <div class="stage" aria-hidden="true">
     <img class="opening" src={deliveryUrl('/assets/stage/preview.webp')} width="1440" height="900" alt="" fetchpriority="high" />
     <canvas class="gl"></canvas>
   </div>
 
-  <div class="preparation" hidden>
-    <svg class="preparation-ring" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-      <circle class="track" cx="12" cy="12" r="9" />
-      <circle class="arc" cx="12" cy="12" r="9" pathLength="1" />
-    </svg>
-    <span class="preparation-loading" aria-hidden="true">Loading 3D</span>
-    <span role="status" aria-live="polite" data-load-status>Loading the journey</span>
-    <button type="button" data-skip-stage><span class="preparation-loading">Skip</span><span class="preparation-error">Read without 3D</span></button>
-    <button type="button" data-retry-stage hidden>Try 3D again</button>
+  <JourneyOpening />
+  <div class="stage-notice" data-stage-notice hidden>
+    <span role="status" aria-live="polite" aria-atomic="true"></span>
+    <button type="button" data-notice-graphic>{SLOW_STAGE.action}</button>
+    <button type="button" class="notice-dismiss" data-notice-dismiss aria-label={SLOW_STAGE.dismiss}>×</button>
   </div>
 
   <div class="mode" role="group" aria-label="How to move through the journey">
@@ -77,7 +75,15 @@ const socialLinks = ['GitHub', 'LinkedIn', 'X'].flatMap(label => {
         </button>
       ))}
     </div>
-    <button type="button" class="text-toggle" data-text-toggle aria-label="Show text" aria-pressed="true" aria-describedby="tip-text">
+    <button type="button" class="mode-toggle" data-traffic hidden aria-label="Toronto traffic" aria-pressed="false" aria-keyshortcuts="M" aria-describedby="tip-traffic">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 9h4l5-4v14l-5-4H3z" />
+        <path class="muted" d="m16 10 5 5m0-5-5 5" />
+        <path class="playing" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
+      </svg>
+      <span class="mode-tip" id="tip-traffic" role="tooltip">Toronto traffic · M</span>
+    </button>
+    <button type="button" class="mode-toggle" data-text-toggle aria-label="Show text" aria-pressed="true" aria-describedby="tip-text">
       <svg aria-hidden="true"><use href="#i-text" /></svg>
       <span class="mode-tip" id="tip-text" role="tooltip">Hide or show the text.</span>
     </button>
@@ -157,93 +163,56 @@ const socialLinks = ['GitHub', 'LinkedIn', 'X'].flatMap(label => {
     overflow: clip;
     contain: paint;
     z-index: 0;
-    background: var(--bg);
+    background: #0a0a0a; /* The opening room is at night while its poster decodes. */
   }
   .gl {
     display: block;
     width: 100%;
     height: 100%;
     opacity: 0;
-    transition: opacity 0.9s ease;
     position: absolute;
     inset: 0;
   }
   .opening { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .preparation {
-    position: fixed;
-    left: var(--pad);
-    right: var(--pad);
-    bottom: 28px;
-    z-index: 5;
-    width: fit-content;
-    max-width: calc(100% - 2 * var(--pad));
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px 11px;
-    padding: 9px 16px 9px 12px;
-    color: #ededed;
-    background: rgba(20, 21, 26, .72);
-    -webkit-backdrop-filter: blur(14px);
-    backdrop-filter: blur(14px);
-    border: 1px solid rgba(255, 255, 255, .12);
-    border-radius: 999px;
-    font-family: var(--f-body);
-    font-size: 13px;
-    font-weight: 500;
-    line-height: 18px;
-    transition: opacity .7s ease, transform .7s ease, visibility 0s;
+  /* Keep the text and chapter spacers measurable while the full screen is up. */
+  :global(html[data-home-view='3d']) .journey:is([data-stage='loading'], [data-stage='error']) > :is(.mode, .text-wall, .wall) {
+    visibility: hidden;
+    opacity: 0;
   }
-  .preparation[hidden], .preparation button[hidden] { display: none; }
-  .preparation-ring { flex: none; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
-  .preparation-ring .track { opacity: .22; }
-  .preparation-ring .arc {
-    stroke-dasharray: 1;
-    stroke-dashoffset: calc(1 - var(--load-progress, 0));
-    transform: rotate(-90deg);
-    transform-origin: 50% 50%;
-    transition: stroke-dashoffset .35s ease;
+  @media (prefers-reduced-motion: no-preference) {
+    .journey[data-stage='ready'] > .mode, .gl.on { transition: opacity .25s ease; }
   }
-  .journey:not([data-stage='error']) .preparation [data-load-status] {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .preparation-error,
-  .journey[data-stage='error'] .preparation-ring,
-  .journey[data-stage='error'] .preparation-loading { display: none; }
-  .journey[data-stage='error'] .preparation-error { display: inline; }
-  .preparation button {
-    color: rgba(237, 237, 237, .62);
-    font: inherit;
-    font-weight: 400;
+  .stage-notice button {
+    color: #cecbc4;
+    font: 400 14px/1.4 var(--f-body);
     border: 0;
-    padding: 0;
-    margin-left: 5px;
+    padding: 5px 10px;
     background: none;
     text-decoration: underline;
     text-underline-offset: 3px;
     cursor: pointer;
   }
-  .preparation button:focus-visible { outline: 2px solid #ededed; outline-offset: 4px; }
-  .journey[data-stage='ready'] .preparation {
-    opacity: 0;
-    transform: translateY(8px);
-    visibility: hidden;
-    pointer-events: none;
-    transition-delay: 0s, 0s, .7s;
+  .stage-notice button:focus-visible { outline: 2px solid #ededed; outline-offset: 4px; }
+  .stage-notice {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 16px;
+    color: #f7f4ed;
+    background: rgba(18, 19, 23, .87);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(244, 232, 205, .2);
+    border-radius: 20px;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, .22);
+    font: 400 14px/1.4 var(--f-body);
   }
-  .journey[data-stage='skipped'] .preparation { display: none; }
-  @media (prefers-reduced-motion: reduce) {
-    .preparation, .preparation-ring .arc { transition: none; }
-    .journey[data-stage='ready'] .preparation { transform: none; }
-  }
-  @media (prefers-reduced-motion: reduce) { .gl { transition: none; } }
+  .stage-notice[hidden] { display: none; }
+  .stage-notice .notice-dismiss { text-decoration: none; font-size: 20px; }
   .gl.on {
     opacity: 1;
   }
@@ -261,7 +230,7 @@ const socialLinks = ['GitHub', 'LinkedIn', 'X'].flatMap(label => {
       font-family: var(--f-body);
     }
     .mode-symbols { position: absolute; }
-    .links, .mode-segments, .text-toggle {
+    .links, .mode-segments, .mode-toggle {
       border-radius: 999px;
       background: rgba(20, 21, 26, .72);
       -webkit-backdrop-filter: blur(14px);
@@ -302,10 +271,13 @@ const socialLinks = ['GitHub', 'LinkedIn', 'X'].flatMap(label => {
     }
     .mode-segments button { width: 96px; height: 34px; border: 0; border-radius: 999px; background: none; z-index: 1; }
     .mode button[aria-pressed='true'] { color: #111; }
-    .mode .text-toggle { width: 42px; height: 42px; }
-    .mode .text-toggle[aria-pressed='true'] { background: #f3f3f1; }
-    .mode .text-toggle:disabled { opacity: .45; cursor: default; }
-    .mode .text-toggle[hidden] { display: none; }
+    .mode .mode-toggle { width: 42px; height: 42px; }
+    .mode .mode-toggle[aria-pressed='true'] { background: #f3f3f1; }
+    .mode .mode-toggle:disabled { opacity: .45; cursor: default; }
+    .mode .mode-toggle[hidden],
+    .mode [data-traffic]:not([hidden]) + [data-text-toggle],
+    .mode [data-traffic][aria-pressed='true'] .muted,
+    .mode [data-traffic][aria-pressed='false'] .playing { display: none; }
     .mode button:focus-visible, .mode a:focus-visible { outline: 2px solid #f3f3f1; outline-offset: 3px; box-shadow: 0 0 0 4px #111; }
     .mode button svg, .mode a svg {
       width: 18px;

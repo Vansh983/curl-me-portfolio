@@ -2,7 +2,7 @@
 // at the window, the passage between the room and the lab, and the far things on the bay that
 // the fog softens anyway. Every part is a list of pieces, one per material, built at the origin
 // (a Placement moves it). Materials come from materials.ts; uv is in metres, painted faces 0..1.
-import { Sink, type Geo, type V3 } from './rig.ts';
+import { Sink, linear, type Geo, type V3 } from './rig.ts';
 import { cityBlocks, cnTower, CITY, CN_HEIGHT, ringOf } from './city.ts';
 import { northShore } from './northshore.ts';
 import { HALIFAX, halifaxCity } from './halifax.ts';
@@ -17,6 +17,7 @@ import { piece, M, type Built, type BuiltPart, type BuiltSurface } from './part.
 import { WALK_BUILT } from './walk-built.ts';
 import { DOOR_BUILT } from './door-built.ts';
 import { HOUSE_BUILT } from './house-built.ts';
+import { bindBook, campusGlazing, desktopKeys, laptopTrim, trim } from './trim.ts';
 export type { Built, BuiltPart, BuiltSurface };
 
 const UNIT: [number, number, number, number] = [0, 0, 1, 1];
@@ -124,7 +125,7 @@ const laptopFor = (paint: string): BuiltPart => {
   const keys = new Sink().box(0, 0.017, 0.07, 0.27, 0.003, 0.1).box(0, 0.017, 0.17, 0.1, 0.002, 0.06);
   const lid = new Sink().rbox(0, 0.105, -0.004, 0.31, 0.21, 0.008, 0.004, 2).rotateX(0, 0, -0.26);
   const screen = new Sink().quad([-0.145, 0.015, 0.001], [0.145, 0.015, 0.001], [0.145, 0.2, 0.001], [-0.145, 0.2, 0.001], [[0, 0], [1, 0], [1, 1], [0, 1]]).rotateX(0, 0, -0.26);
-  return [piece(screen.out(), { paint }), piece(base.out(), M('aluminium'), { smooth: true }), piece(keys.out(), M('bezel')), piece(lid.out(), M('aluminium'), { smooth: true })];
+  return [piece(screen.out(), { paint }), piece(base.out(), M('aluminium'), { smooth: true }), piece(keys.out(), M('bezel')), piece(lid.out(), M('aluminium'), { smooth: true }), laptopTrim()];
 };
 
 /** A 27 inch monitor on a stand: 0.61 × 0.36 panel, the screen a painted face towards +z. */
@@ -145,7 +146,13 @@ const monOld = (paint: string, pale = false) => (): BuiltPart => {
 const mon = (paint: string) => (): BuiltPart => {
   const body = new Sink().rbox(0, 0.5, -0.015, 0.62, 0.37, 0.02, 0.005, 2);
   const stand = new Sink().rbox(0, 0.18, -0.06, 0.05, 0.36, 0.03, 0.006, 2).rbox(0, 0.006, -0.06, 0.26, 0.012, 0.18, 0.005, 2);
-  return [piece(offsetGeo(face(0.59, 0.34, 0.001), 0, 0.5, 0), { paint }), piece(body.out(), M('bezel'), { smooth: true }), piece(stand.out(), M('aluminium'), { smooth: true })];
+  const edge = new Sink().color('#31343A').box(0, 0.322, -0.002, 0.605, 0.012, 0.007);
+  edge.color('#53585C').box(0, 0.317, 0.0015, 0.602, 0.0012, 0.001);
+  // The neck sits behind the panel. Join it to the back with a pivot and a vented housing.
+  edge.color('#24262A').box(0, 0.45, -0.031, 0.26, 0.19, 0.018).box(0, 0.38, -0.05, 0.084, 0.068, 0.034);
+  edge.color('#0E1012');
+  for (let i = -15; i <= 15; i++) edge.box(i * 0.007, 0.528, -0.041, 0.003, 0.019, 0.002);
+  return [piece(offsetGeo(face(0.59, 0.34, 0.001), 0, 0.5, 0), { paint }), piece(body.out(), M('bezel'), { smooth: true }), piece(stand.out(), M('aluminium'), { smooth: true }), trim(edge)];
 };
 
 /** The cabin's windows along z: one at every row and one between. */
@@ -326,7 +333,14 @@ export const BUILT: Record<string, () => BuiltPart> = {
     return [piece(leather.out(), M('seatLeather'), { smooth: true }), piece(shell.out(), M('cabinBin'), { smooth: true }), piece(dark.out(), M('chairBase'), { smooth: true }), piece(belt.out(), M('bezel')), piece(buckle.out(), M('chrome'), { smooth: true })];
   },
   /** A seat-back screen: a 0.24 × 0.15 panel in a thin bezel, its face toward +z, the moving map on it. */
-  seatScreen: () => [piece(offsetGeo(face(0.22, 0.135, 0.012), 0, 0, 0), { paint: 'screenMap' }), piece(new Sink().rbox(0, 0, 0, 0.26, 0.17, 0.02, 0.006, 2).out(), M('bezel'), { smooth: true })],
+  seatScreen: () => {
+    // The face is 5 cm out from the seat shell. Step the housing back into the shell.
+    const housing = new Sink().color('#71787E').rbox(0, 0, -0.036, 0.296, 0.209, 0.041, 0.015, 2);
+    housing.color('#24292F').rbox(0, 0, -0.014, 0.273, 0.184, 0.017, 0.008, 2);
+    housing.color('#101419');
+    for (let i = -6; i <= 6; i++) housing.box(i * 0.009, -0.096, -0.015, 0.005, 0.003, 0.002);
+    return [piece(face(0.22, 0.135, 0.012), { paint: 'screenMap' }), piece(new Sink().rbox(0, 0, 0, 0.26, 0.17, 0.02, 0.006, 2).out(), M('bezel'), { smooth: true }), trim(housing)];
+  },
   /** The bulkhead screen at the front of the cabin: the same map, 0.9 wide. */
   bulkheadScreen: () => [piece(offsetGeo(face(0.86, 0.53, 0.014), 0, 0, 0), { paint: 'screenMap' }), piece(new Sink().rbox(0, 0, 0, 0.94, 0.6, 0.024, 0.008, 2).out(), M('bezel'), { smooth: true })],
   /**
@@ -491,8 +505,14 @@ export const BUILT: Record<string, () => BuiltPart> = {
   desk: () => {
     const top = new Sink().rbox(0, 0.725, 0, 1.8, 0.03, 0.75, 0.008, 2);
     const legs = new Sink();
-    for (const sx of [-0.8, 0.8]) legs.rbox(sx, 0.355, 0, 0.04, 0.71, 0.6, 0.006, 2).rbox(sx, 0.02, 0, 0.06, 0.04, 0.68, 0.008, 2);
-    return [piece(top.out(), M('deskTop'), { smooth: true }), piece(legs.out(), M('deskLeg'), { smooth: true })];
+    const edge = new Sink().color('#B48860');
+    edge.box(0, 0.723, 0.375, 1.784, 0.005, 0.002);
+    for (const sx of [-0.8, 0.8]) {
+      legs.rbox(sx, 0.355, 0, 0.04, 0.71, 0.6, 0.006, 2).rbox(sx, 0.02, 0, 0.06, 0.04, 0.68, 0.008, 2);
+      edge.color('#B48860').box(Math.sign(sx) * 0.9, 0.723, 0, 0.002, 0.005, 0.734);
+      edge.color('#534D50').rbox(sx, 0.696, 0, 0.086, 0.03, 0.665, 0.008, 1);
+    }
+    return [piece(top.out(), M('deskTop'), { smooth: true }), piece(legs.out(), M('deskLeg'), { smooth: true }), trim(edge)];
   },
   /** A 27 inch monitor on a stand: 0.61 × 0.36 panel, the screen a painted face towards +z: an editor. */
   monitor: mon('screenCode'),
@@ -512,7 +532,7 @@ export const BUILT: Record<string, () => BuiltPart> = {
   },
   /** A row of books, 0.5 long along z, mixed heights, spines out toward +x. */
   books: () => {
-    const s = new Sink();
+    const bindings = new Sink();
     let z = -0.25, i = 0;
     const cols = ['#2B2D33', '#4A3B7A', '#1E5A7A', '#8A3A3A', '#3A6A4A', '#E9E2D0', '#20242C', '#B8862B'];
     const pieces: Built[] = [];
@@ -520,10 +540,11 @@ export const BUILT: Record<string, () => BuiltPart> = {
       const t = 0.018 + ((i * 7) % 5) * 0.006, h = 0.19 + ((i * 3) % 4) * 0.02;
       const b = new Sink().rbox(0, h / 2, z + t / 2, 0.16, h, t, 0.003, 1);
       pieces.push(piece(b.out(), { mat: `book${i % cols.length}` }, { smooth: true }));
+      bindBook(bindings, z + t / 2, h, t, i);
       z += t + 0.003;
       i++;
     }
-    void s;
+    pieces.push(trim(bindings));
     return pieces;
   },
   /** The Google Code-in winner badge on its lanyard, hanging from a shelf edge: the loop, the clip, the card. Hangs down from the origin. */
@@ -986,11 +1007,18 @@ export const BUILT: Record<string, () => BuiltPart> = {
   },
   /** The night sky: a dome 2.4 km out, beyond the city, the gradient painted bottom to top. */
   nightSky: () => [piece(new Sink().sphere(0, 0, 0, 2400, 2400, 2400, 24, 12, UNIT).out(), M('nightSky'))],
-  /** The window's mullions: a thin frame across the opening, 5.0 × 2.0, at the wall. */
+  /** The window's mullions. Fitted metal caps sit on the indoor side of the baked frame. */
   mullions: () => {
     const s = new Sink().box(0, 0, 0, 5.02, 0.05, 0.06).box(0, 2.0, 0, 5.02, 0.05, 0.06);
-    for (const x of [-2.5, -0.85, 0.85, 2.5]) s.box(x, 1.0, 0, 0.05, 2.0, 0.06);
-    return [piece(s.out(), M('windowFrame'))];
+    const caps = new Sink();
+    for (const x of [-2.5, -0.85, 0.85, 2.5]) {
+      s.box(x, 1.0, 0, 0.05, 2.0, 0.06);
+      caps.color('#625952').rbox(x, 1, 0.037, 0.042, 1.955, 0.019, 0.006, 1);
+      caps.color('#ABA593').box(x - 0.018, 1, 0.045, 0.003, 1.945, 0.003);
+    }
+    caps.color('#81634E').rbox(0, 0.02, 0.062, 5.01, 0.033, 0.12, 0.008, 2);
+    caps.color('#B99972').box(0, 0.037, 0.08, 5.0, 0.002, 0.011);
+    return [piece(s.out(), M('windowFrame')), trim(caps)];
   },
   /** Short dark hair: a cap hugging the top and back of the head, centred on the head's centre, the face toward +z. */
   hair: () => {
@@ -1141,12 +1169,12 @@ export const BUILT: Record<string, () => BuiltPart> = {
   passageHome: () => corridor(true, { near: ROOM_DOOR, far: { w: 1.0, h: 2.1 } }),
   /** The landing behind the door at the top of the house's stair: the same corridor, its far end closed, so the door opens onto it and not the sky. */
   landing: () => corridor(false),
-  /** A beige keyboard: a slab and 6 rows of 15 keys. */
+  /** The baked keys form the switches under the bevelled keycaps. */
   keyboard: () => {
     const base = new Sink().rbox(0, 0.01, 0, 0.44, 0.02, 0.15, 0.005, 2);
     const keys = new Sink();
-    for (let r = 0; r < 6; r++) for (let c = 0; c < 15; c++) keys.box(-0.2 + c * 0.0285, 0.025, -0.055 + r * 0.022, 0.018, 0.01, 0.018); // ninety keys: plain boxes, a bevel this small is not seen
-    return [piece(base.out(), M('desk')), piece(keys.out(), M('keys'))];
+    for (let r = 0; r < 6; r++) for (let c = 0; c < 15; c++) keys.box(-0.2 + c * 0.0285, 0.025, -0.055 + r * 0.022, 0.018, 0.01, 0.018);
+    return [piece(base.out(), M('desk')), piece(keys.out(), M('keys')), desktopKeys()];
   },
   /** The whiteboard: a painted 2.4 × 1.2 face in an aluminium frame, facing +z. */
   whiteboard: () => [piece(face(2.4, 1.2, 0.005), { paint: 'whiteboard' }), piece(frame(2.4, 1.2, 0.03, 0.01).out(), M('alu'))],
@@ -1210,7 +1238,7 @@ export const BUILT: Record<string, () => BuiltPart> = {
    * in a band on the upper storey. Cream render. A centimetre outside every interior shell: coplanar faces bake a room black.
    */
   facade: () => {
-    const wall = new Sink(), pane = new Sink(), stub = new Sink(), t = 0.06, H = GOOGLE.top, R = GOOGLE.block, D = GOOGLE.door, g = 0.01;
+    const wall = new Sink(), glass = campusGlazing(), stub = new Sink(), t = 0.06, H = GOOGLE.top, R = GOOGLE.block, D = GOOGLE.door, g = 0.01;
     const face = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => wall.box((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, x1 - x0, y1 - y0, z1 - z0);
     // the lab's block: x -4.14..2.25, z 4.6..9.9; the south face round the passage's mouth (x 0.8..2.0, 2.4 high), the east face
     face(2.0, 2.25, 0, H, 4.6 - t, 4.6); face(0.8, 2.0, 2.5, H, 4.6 - t, 4.6); // west of the passage the block is solid to the west face: nothing of the slot between the lab and the old 2020 block is seen
@@ -1237,13 +1265,13 @@ export const BUILT: Record<string, () => BuiltPart> = {
     stub.quad([px, 0, p0], [px, 0, p1], [px, pt, p1], [px, pt, p0]);
     face(-4.14 - t, 2.25 + t, H, H + 0.12, z0, 9.9 + t); // the roof
     // the ground floor's glass north of the door (south of it the wall is plain: his two photographs hang there); the upper storey's band of panes on the faces the walk sees
-    for (const [a, b] of [[d1 + 0.5, R.z[1] - 0.4]]) pane.box(e1 + 0.006, 1.5, (a + b) / 2, 0.012, 2.2, b - a);
-    for (let z = R.z[0] + 0.7; z < R.z[1] - 0.6; z += 1.5) pane.box(e1 + 0.006, 5.0, z, 0.012, 1.5, 1.1); // Google's block, east
-    for (let z = 0.6; z < 3.4; z += 1.5) pane.box(0.7 + g + t + 0.006, 5.0, z, 0.012, 1.5, 1.1); // the 2020 room's block, east
-    for (let z = 5.2; z < 9.7; z += 1.5) pane.box(2.25 + t + 0.006, 5.0, z, 0.012, 1.5, 1.1); // the lab's block, east
-    for (let x = R.x[0] + 0.6; x < R.x[1] - 0.5; x += 1.5) pane.box(x, 5.0, z0 - 0.006, 1.1, 1.5, 0.012); // Google's block, south
-    for (let x = -3.6; x < 2.0; x += 1.5) pane.box(x, 5.0, 4.6 - t - 0.006, 1.1, 1.5, 0.012); // the lab's block, south, over the mouth
-    return [piece(wall.out(), M('campusWall'), { metres: 'xy' }), piece(stub.out(), M('campusWall'), { metres: 'zy' }), piece(pane.out(), M('campusPane'))];
+    for (const [a, b] of [[d1 + 0.5, R.z[1] - 0.4]]) glass.add('east', e1 + 0.006, 1.5, (a + b) / 2, b - a, 2.2);
+    for (let z = R.z[0] + 0.7; z < R.z[1] - 0.6; z += 1.5) glass.add('east', e1 + 0.006, 5.0, z); // Google's block, east
+    for (let z = 0.6; z < 3.4; z += 1.5) glass.add('east', 0.7 + g + t + 0.006, 5.0, z); // the 2020 room's block, east
+    for (let z = 5.2; z < 9.7; z += 1.5) glass.add('east', 2.25 + t + 0.006, 5.0, z); // the lab's block, east
+    for (let x = R.x[0] + 0.6; x < R.x[1] - 0.5; x += 1.5) glass.add('south', x, 5.0, z0 - 0.006); // Google's block, south
+    for (let x = -3.6; x < 2.0; x += 1.5) glass.add('south', x, 5.0, 4.6 - t - 0.006); // the lab's block, south, over the mouth
+    return [piece(wall.out(), M('campusWall'), { metres: 'xy' }), piece(stub.out(), M('campusWall'), { metres: 'zy' }), ...glass.parts()];
   },
   /**
    * The lawn, world coordinates: grass east of the path to 61 m, west of the blocks, and south of them; never under a
@@ -1412,20 +1440,52 @@ export const BUILT: Record<string, () => BuiltPart> = {
   bikeRack: () => [piece(new Sink().bone([0, 0, -0.35], [0, 0.77, -0.35], 0.025, 0.025).bone([0, 0, 0.35], [0, 0.77, 0.35], 0.025, 0.025).bone([0, 0.78, -0.37], [0, 0.78, 0.37], 0.025, 0.025).out(), M('handrail'))],
   /** The far blocks of the campus, world coordinates: two storeys, cream, a band of panes on the faces toward the lawn. */
   campusFar: () => {
-    const wall = new Sink(), pane = new Sink(), H = 7.2;
+    const wall = new Sink(), glass = campusGlazing(), H = 7.2;
     for (const [x0, x1, z0, z1] of [[8, 30, -24, -17], [20, 34, -8, 8], [-14, -6, -30, -22]] as Array<[number, number, number, number]>) {
       wall.box((x0 + x1) / 2, H / 2, (z0 + z1) / 2, x1 - x0, H, z1 - z0);
-      for (let x = x0 + 0.8; x < x1 - 0.6; x += 1.6) pane.box(x, 5.0, z1 + 0.006, 1.1, 1.5, 0.012);
-      for (let z = z0 + 0.8; z < z1 - 0.6; z += 1.6) pane.box(x0 - 0.006, 5.0, z, 0.012, 1.5, 1.1);
-      pane.box((x0 + x1) / 2, 1.5, z1 + 0.006, x1 - x0 - 0.8, 2.2, 0.012); pane.box(x0 - 0.006, 1.5, (z0 + z1) / 2, 0.012, 2.2, z1 - z0 - 0.8); // the ground floor glazed along
+      for (let x = x0 + 0.8; x < x1 - 0.6; x += 1.6) glass.add('north', x, 5.0, z1 + 0.006);
+      for (let z = z0 + 0.8; z < z1 - 0.6; z += 1.6) glass.add('west', x0 - 0.006, 5.0, z);
+      glass.add('north', (x0 + x1) / 2, 1.5, z1 + 0.006, x1 - x0 - 0.8, 2.2);
+      glass.add('west', x0 - 0.006, 1.5, (z0 + z1) / 2, z1 - z0 - 0.8, 2.2);
     }
-    return [piece(wall.out(), M('campusWall'), { metres: 'xy' }), piece(pane.out(), M('campusPane'))];
+    return [piece(wall.out(), M('campusWall'), { metres: 'xy' }), ...glass.parts()];
   },
   /** A redwood: the trunk and a conifer's tiers of canopy from 3 m up, 23 m tall, on the origin. */
   redwood: () => {
     const trunk = new Sink().cylinder(0, 1.8, 0, 0.42, 3.6, 8);
-    const canopy = new Sink().lathe([[0, 3.0], [3.6, 3.0], [3.9, 3.6], [2.6, 8], [3.0, 8.4], [1.6, 13.5], [2.0, 14], [0.75, 19], [1.0, 19.4], [0, 23]], 0, 0, 0, 1, 1, 0, 10); // closed underneath: from under the tree the eye looked up into a hollow cone (leaks.mjs)
-    return [piece(trunk.out(), M('treeTrunk')), piece(canopy.out(), M('conifer'))];
+    const profile: [number, number][] = [[0, 3], [3.6, 3], [3.9, 3.6], [2.6, 8], [3.0, 8.4], [1.6, 13.5], [2.0, 14], [0.75, 19], [1.0, 19.4], [0, 23]];
+    const canopy = new Sink().lathe(profile, 0, 0, 0, 1, 1, 0, 10); // closed underneath for the view up from the lawn
+    // Overlapping sprays on each taper. One repeatable crown shared by all the trees.
+    const sprays = new Sink(), random = rng(73);
+    const shade = linear('#163A25'), mid = linear('#2D5636'), sun = linear('#51743C');
+    const point = (angle: number, r: number, y: number): V3 => [r * Math.cos(angle), y, r * Math.sin(angle)];
+    for (let tier = 2; tier < profile.length; tier += 2) {
+      const [radius, base] = profile[tier], [tip, top] = profile[tier + 1];
+      for (let y = base; y < top - 0.4; y += 0.84) {
+        const r = radius + (tip - radius) * (y - base) / (top - base);
+        const count = Math.ceil(10 + r * 5), step = 2 * Math.PI / count;
+        for (let j = 0; j < count; j++) {
+          const a = step * (j + random() * 0.5) + y, length = Math.min(4.2 - r, Math.min(1, r) * (0.26 + random() * 0.5));
+          const root = point(a, r * 0.76, Math.min(top, y + 1.25));
+          const end = point(a, r + length, y - 0.55 * random());
+          const left = point(a - step * 0.66, r + length * 0.4, y + 0.14);
+          const right = point(a + step * 0.66, r + length * 0.4, y + 0.14);
+          const tipColour = random() < 0.5 ? sun : mid;
+          sprays.tric(left, root, end, mid, shade, tipColour).tric(end, root, right, tipColour, shade, mid);
+          sprays.tric(right, end, left, shade, mid, shade);
+        }
+      }
+    }
+    // Shade the crown as a whole. Individual sprays represent needles, whose
+    // reflections scatter in all directions across the branch.
+    const crown = trim(sprays);
+    for (let i = 0; i < crown.nor.length; i += 3) {
+      const x = crown.pos[i], z = crown.pos[i + 2], scale = 1 / Math.hypot(x, z, 0.3);
+      crown.nor[i] = x * scale;
+      crown.nor[i + 1] = 0.3 * scale;
+      crown.nor[i + 2] = z * scale;
+    }
+    return [piece(trunk.out(), M('treeTrunk')), piece(canopy.out(), M('conifer')), crown];
   },
   /** Clouds: a few flattened white puffs, far up and far off, unlit. */
   clouds: () => {
