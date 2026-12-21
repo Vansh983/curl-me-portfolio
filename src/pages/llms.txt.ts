@@ -2,6 +2,7 @@
 import type { APIRoute } from 'astro';
 import { profile, site } from '../data/profile';
 import { featured } from '../data/projects';
+import { blogPosts, blogUrl } from '../data/blog';
 import { ABOUT_GREETING, ABOUT_INTRO_PARAGRAPHS, ABOUT_PARAGRAPHS, ABOUT_LINKS, ABOUT_ROWS, type AboutPart } from '../data/about';
 
 const plainText = (parts: readonly AboutPart[]) => parts.map(part =>
@@ -35,6 +36,16 @@ Run \`curl ${site.url}\` for the whole profile in a terminal.
 ${featured
   .slice(0, 8)
   .map((p) => `- ${p.title} (${p.year})${p.url ? ` ${p.url}` : ''}: ${p.description ?? ''}`)
+  .join('\n')}
+
+## Writing
+
+- [Blog](${blogUrl}/)
+- [Blog llms.txt](${blogUrl}/llms.txt)
+- [RSS](${blogUrl}/rss.xml)
+
+${blogPosts
+  .map((p) => `- [${p.title}](${blogUrl}/posts/${p.slug}) ([Markdown](${blogUrl}/posts/${p.slug}.md))${p.description ? `: ${p.description}` : ''}`)
   .join('\n')}
 
 ## Elsewhere
