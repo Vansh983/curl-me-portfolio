@@ -137,7 +137,7 @@ export const projects: Project[] = [
   {
     title: 'Dalhousie CS Leaders Society site',
     year: '2023',
-    url: 'https://csl-dal.vercel.app/',
+    url: null,
     tags: ['Next.js', 'TypeScript', 'Tailwind'],
     category: ['Web'],
   },
@@ -172,7 +172,7 @@ export const projects: Project[] = [
   {
     title: 'Chemistsmart',
     year: '2019',
-    url: 'https://chemistsmart.com/',
+    url: null,
     tags: ['Next.js', 'JavaScript', 'Redux', 'AWS', 'Jenkins'],
     category: ['Web', 'Cloud'],
   },
@@ -200,14 +200,14 @@ export const projects: Project[] = [
   {
     title: 'Gateway 2019 tech fest',
     year: '2019',
-    url: 'https://gateway.vanshsood.com',
+    url: null,
     tags: ['JavaScript', 'HTML', 'CSS', 'Bootstrap'],
     category: ['Web'],
   },
   {
     title: 'High school LMS with assistant',
     year: '2019',
-    url: 'https://e-school.vanshsood.com',
+    url: null,
     tags: ['Python', 'Django', 'JavaScript', 'Bootstrap'],
     category: ['Web'],
   },
