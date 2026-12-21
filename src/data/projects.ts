@@ -58,7 +58,7 @@ export const projects: Project[] = [
   {
     title: 'Re-defined',
     year: '2023',
-    url: 'https://redefined.social/',
+    url: 'https://www.instagram.com/redefinedcommunity/',
     tags: ['Next.js', 'TypeScript', 'Sanity', 'Vercel'],
     category: ['Web'],
     featured: true,

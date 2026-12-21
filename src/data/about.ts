@@ -31,8 +31,8 @@ export const ABOUT_LINKS: Record<AboutLink, { label: string; href: string; fill:
   linkedin: { label: 'LinkedIn', href: profile.links.find(link => link.label === 'LinkedIn')!.href, fill: '#3081ED', ink: '#111111' },
   // URL: profile.ts, handle from the owner 2026-11-21. Colours: X's own black and white.
   x: { label: 'X', href: profile.links.find(link => link.label === 'X')!.href, fill: '#000000', ink: '#FFFFFF' },
-  // URL: projects.ts, Re-defined. Colours: tokens.css, the page's neutral raised surface and text.
-  're-defined': { label: 'Re-defined', href: 'https://redefined.social/', fill: 'var(--raise)', ink: 'var(--tx)' },
+  // URL: owner, 2026-12-21. Colours: tokens.css, the page's neutral raised surface and text.
+  're-defined': { label: 'Re-defined', href: 'https://www.instagram.com/redefinedcommunity/', fill: 'var(--raise)', ink: 'var(--tx)' },
   // URL: owner, 2026-11-24. Colours: tokens.css, the page's neutral raised surface and text.
   pankrit: { label: 'Pankrit', href: 'https://www.linkedin.com/in/pankrit-jindal/', fill: 'var(--raise)', ink: 'var(--tx)' },
   // URL: owner, 2026-11-24. Colours: tokens.css, the page's neutral raised surface and text.
