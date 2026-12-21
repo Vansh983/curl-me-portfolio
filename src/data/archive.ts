@@ -70,7 +70,7 @@ export const archive = [
     year: "2023",
     category: ["Web"],
     tags: ["Next.js", "TypeScript", "Sanity", "Vercel"],
-    url: "https://redefined.social/",
+    url: "https://www.instagram.com/redefinedcommunity/",
   },
   {
     image: "blog.webp",
@@ -142,7 +142,7 @@ export const archive = [
     year: "2019",
     category: ["Web"],
     tags: ["Python", "Django", "JavaScript", "HTML", "CSS", "Bootstrap", "JQuery"],
-    url: "https://e-school.vanshsood.com",
+    url: null,
   },
   {
     image: "gateway.webp",
@@ -150,7 +150,7 @@ export const archive = [
     year: "2019",
     category: ["Web"],
     tags: ["JavaScript", "HTML", "CSS", "Bootstrap", "JQuery"],
-    url: "https://gateway.vanshsood.com",
+    url: null,
   },
   {
     image: "csl.webp",
@@ -158,7 +158,7 @@ export const archive = [
     year: "2023",
     category: ["Web"],
     tags: ["Next.js", "TypeScript", "Tailwind CSS"],
-    url: "https://csl-dal.vercel.app/",
+    url: null,
   },
   {
     image: "world-clock.webp",
@@ -190,7 +190,7 @@ export const archive = [
     year: "2019",
     category: ["Web", "Cloud"],
     tags: ["Next.js", "JavaScript", "Redux", "AWS", "Jenkins"],
-    url: "https://chemistsmart.com/",
+    url: null,
   },
   {
     image: "lumenore.webp",

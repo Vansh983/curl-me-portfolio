@@ -3,6 +3,7 @@ import type { APIRoute } from 'astro';
 import { profile, site } from '../data/profile';
 import { timeline } from '../data/timeline';
 import { projects } from '../data/projects';
+import { blogPosts, blogUrl } from '../data/blog';
 
 // Everything, in one fetch. For agents that would rather read one file than crawl.
 export const GET: APIRoute = () => {
@@ -24,6 +25,19 @@ ${projects
       `### ${p.title} (${p.year})\n${p.description ?? ''}\nStack: ${p.tags.join(', ')}${
         p.url ? `\nLink: ${p.url}` : ''
       }`
+  )
+  .join('\n\n')}
+
+## Writing
+
+- [Blog](${blogUrl}/)
+- [Blog llms.txt](${blogUrl}/llms.txt)
+- [RSS](${blogUrl}/rss.xml)
+
+${blogPosts
+  .map(
+    (p) =>
+      `### ${p.title} (${p.pubDate.slice(0, 10)})${p.description ? `\n${p.description}` : ''}\nLink: ${blogUrl}/posts/${p.slug}\nMarkdown: ${blogUrl}/posts/${p.slug}.md`
   )
   .join('\n\n')}
 

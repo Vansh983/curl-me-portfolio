@@ -10,6 +10,11 @@ import AboutInline from './AboutInline.astro';
 import { ABOUT_GREETING, ABOUT_INTRO_PARAGRAPHS } from '../data/about';
 const ground = [[-500, TRANSIT.start], [TRANSIT.end, PATH_LENGTH + 500]];
 const opening = STOPS[0];
+// Share repeated presentation attributes without changing SVG geometry or nodes.
+// Keep this local to the home graphic; the source artwork remains standalone SVG.
+const compactArtwork = (svg: string) => svg
+  .replace(/stroke="#3a4c49" stroke-width="0?\.9" stroke-linecap="round" stroke-linejoin="round"/g, 'data-art-ink=""')
+  .replaceAll('stroke-linecap="round" stroke-linejoin="round"', 'data-art-round=""');
 ---
 
 <div class="graphic-view" data-graphic-view>
@@ -30,9 +35,9 @@ const opening = STOPS[0];
       <svg id="pic" viewBox="0 0 390 260" preserveAspectRatio="xMidYMax meet" role="img" aria-labelledby="scene-description">
         <title id="scene-description">{STOPS[0].description}</title>
         <g id="landscape">
-          <g data-transit set:html={transitArtwork(TRANSIT.start, TRANSIT.end)} />
+          <g data-transit set:html={compactArtwork(transitArtwork(TRANSIT.start, TRANSIT.end))} />
           {STOPS.slice(1).map(stop => (
-            <g data-landmark={stop.id} transform={`translate(${stop.x + 20} ${234 * (1 - stop.scale)}) scale(${stop.scale})`} set:html={LANDMARKS[stop.id]} />
+            <g data-landmark={stop.id} transform={`translate(${stop.x + 20} ${234 * (1 - stop.scale)}) scale(${stop.scale})`} set:html={compactArtwork(LANDMARKS[stop.id])} />
           ))}
           {ground.map(([start, end]) => <g>
             <path d={`M${start} 234H${end}V260H${start}Z`} fill="#cdd2bd" />
@@ -41,10 +46,10 @@ const opening = STOPS[0];
           </g>)}
           {/* The patio feet stand on the shared pavement; keep the existing
               ground clipping for every later landmark. */}
-          <g data-landmark={opening.id} transform={`translate(${opening.x + 20} 0)`} set:html={LANDMARKS[opening.id]} />
+          <g data-landmark={opening.id} transform={`translate(${opening.x + 20} 0)`} set:html={compactArtwork(LANDMARKS[opening.id])} />
         </g>
         <ellipse id="flight-shadow" cy="235" rx="45" ry="3" fill="#87967b" opacity="0" />
-        <g id="flight" opacity="0" aria-hidden="true" set:html={AEROPLANE} />
+        <g id="flight" opacity="0" aria-hidden="true" set:html={compactArtwork(AEROPLANE)} />
       </svg>
       </div>
       <Walker />
@@ -57,6 +62,9 @@ const opening = STOPS[0];
 </div>
 
 <style is:global>
+  /* Simple selectors also reach shapes copied into SVG <use> shadow trees. */
+  [data-art-ink] { stroke: #3a4c49; stroke-width: .9; }
+  [data-art-ink], [data-art-round] { stroke-linecap: round; stroke-linejoin: round; }
   :root {
     --vh: 1vh;
     --walk-ink: #111111;
